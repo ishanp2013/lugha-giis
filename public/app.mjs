@@ -23,6 +23,8 @@ const card=(symbol,title,desc,control='',color='lavender')=>'<article class="pan
 let state,lessons=[],route='home',args=[],round,study,toastTimer,playing,recognition,tracking=0, busy=false;
 let parentChildren=[],parentChild='',signInRole='student',accountRequest=0;
 let preview, earcons, gameRun, disposeArcade=()=>{}, branding={logo:false};
+let demoReturn;
+const demoUsername='demo-student',demoPassword='LughaPlay26!';
 let tutor={topic:null,history:[],ai:false},video=null,writing={index:0,dictation:false},filters={},assignments=[];
 let resetSmartArabic=()=>{};
 async function api(path,data){
@@ -346,13 +348,14 @@ function loginPage(){
  return '<section class="identity-layout identity-panel" aria-labelledby="identity-title"><div class="identity-intro"><div class="identity-mark" aria-hidden="true"><span lang="ar">ل</span></div>'+logo+'<h1 id="identity-title">'+(mode==='forgot'?'Reset your password':mode==='reset'?'Choose a new password':'Welcome to LUGHA')+'</h1><p>Play. Learn. Connect.</p></div>'+
  (mode==='login'?(role[0]==='admin'?'<h2>Administrator Login</h2>':'<nav class="identity-roles" aria-label="School sign-in roles">'+signInRoles.map(([id,title])=>'<a href="#login/'+id+'" class="identity-role '+(role[0]===id?'selected':'')+'" '+(role[0]===id?'aria-current="page"':'')+'>'+title+' Login</a>').join('')+'</nav>'):'')+
  '<form id="account-form"><input type="hidden" name="role" value="'+role[0]+'"><input type="hidden" name="mode" value="'+mode+'">'+
- (mode!=='reset'?'<label>Email<input name="email" type="email" autocomplete="username" required></label>':'')+
+ (mode!=='reset'?'<label>'+(mode==='forgot'?'School email':'Username')+'<input name="username" type="'+(mode==='forgot'?'email':'text')+'" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required></label>':'')+
  (mode!=='forgot'?'<div class="identity-password"><label>'+(mode==='reset'?'New password':'Password')+'<input id="school-password" name="password" type="password" minlength="'+(mode==='reset'?12:10)+'" maxlength="128" autocomplete="'+(mode==='reset'?'new-password':'current-password')+'" required></label>'+btn('Show password','showpassword','outline small')+'</div>':'')+
  (mode==='login'?'<label class="check"><input name="remember" type="checkbox">Remember me on this device</label>':'')+
  '<p id="identity-error" role="alert" hidden></p><button class="btn identity-submit">'+(mode==='forgot'?'Send reset link':mode==='reset'?'Update password':'Log in <span aria-hidden="true">→</span>')+'</button></form>'+
  (mode==='login'?'<p><a href="#login/forgot">Forgot password?</a></p>':'<p><a href="#login/'+signInRole+'">Back to sign-in</a></p>')+
  '<div class="identity-divider">or explore at your pace</div>'+link('Continue as Guest <span aria-hidden="true">→</span>','home','outline identity-guest')+
- (preview?'<p class="identity-status" role="status">School sign-in is temporarily unavailable. You can still explore as a guest.</p>':'')+'</section>';
+ (mode==='login'&&role[0]==='student'&&!demoReturn?'<p class="identity-status"><strong>Student demo</strong><br>Username <code>'+demoUsername+'</code><br>Password <code>'+demoPassword+'</code></p>':'')+
+ (preview&&!demoReturn?'<p class="identity-status" role="status">School accounts are temporarily unavailable.</p>':'')+'</section>';
 }
 function onboarding(){
  dialog.innerHTML='<div class="heading"><h2>Set up your adventure</h2>'+btn('Close','closedialog','outline small')+'</div><p>Choose the way you want to learn. You can change these preferences later.</p>'+preferenceForm(true);
@@ -364,8 +367,8 @@ function render(){
  apply();chrome();
  const views={home:state.role==='parent'?parentPage:state.role==='teacher'?teacherPage:home,adventure:()=>intro('The World of LUGHA','Complete each world’s lessons and boss challenge to unlock the next stop.')+'<div class="panel world-list">'+worlds.map(worldRow).join('')+'</div>',world:worldPage,lesson:lessonPage,game:gamePage,arcade:arcadePage,about,report,login:loginPage,recover:loginPage,activity:activityPage,tutor:tutorPage,writing:writingPage,videos:videosPage,revision,progress:progressPage,materials,rewards,settings:settingsPage,parent:parentPage,teacher:state.role==='teacher'?teacherPage:null,admin:state.role==='admin'?adminPage:null,more:()=>intro('Explore LUGHA','Find a learning activity or manage your account.')+'<div class="grid two">'+nav.concat(state.role==='parent'?[['parent','Family progress','chart']]:state.role==='teacher'?[['teacher','Classrooms','chart']]:state.role==='admin'?[['admin','Content Studio','pen']]:[]).map(([url,title,symbol])=>link(icon(symbol)+' '+title,url,'outline')).join('')+'</div>'};
  disposeArcade();
- const demoBanner=state.demo?'<aside class="panel preview-banner"><strong>Demonstration account</strong><span>Fictional records for testing.</span></aside>':'';
- const previewBanner=preview?'<aside class="panel preview-banner" aria-label="Preview mode"><strong>Guest preview</strong><span>Explore lessons and play the Arcade. Scores and settings last until you refresh.</span></aside>':'';
+ const demoBanner=state.demo?'<aside class="panel preview-banner"><strong>Demonstration account</strong><span>'+(demoReturn?'Practice scores and settings last until you refresh.':'Fictional records for testing.')+'</span></aside>':'';
+ const previewBanner=preview&&!demoReturn?'<aside class="panel preview-banner" aria-label="Preview mode"><strong>Guest preview</strong><span>Explore lessons and play the Arcade. Scores and settings last until you refresh.</span></aside>':'';
  main.innerHTML=(document.body.hasAttribute('data-identity')?'':demoBanner+previewBanner)+(Object.hasOwn(views,route)&&views[route]||home)();
  mountCanvas();
  if(route==='arcade'&&gameRun&&!gameRun.done)disposeArcade=mountArcade(main,{gameRun,profile:state.profile,api,notify,onFinish(result){state=result.state;render();}});
@@ -494,7 +497,15 @@ async function action(name,raw){
   case 'placementlevel':state=await api('settings',{level:round.recommendation});location.hash='settings';return;
   case 'profile':location.hash='settings';return;
   case 'closedialog':dialog.close();return;
-  case 'logout':await api('logout',{});resetSmartArabic();state=await api('guest',{});location.hash='home';render();account();return;
+  case 'logout':
+   if(demoReturn){
+    ({state,preview,lessons}=demoReturn);
+    demoReturn=null;
+   }else{
+    await api('logout',{});
+    state=await api('guest',{});
+   }
+   resetSmartArabic();account();return;
   case 'meaning':study.meaning=!study.meaning;break;
   case 'example':study.example=!study.example;break;
   case 'study':study.cursor+=Number(raw);study.meaning=study.example=false;stopAudio();break;
@@ -585,16 +596,31 @@ document.addEventListener('submit',async event=>{
     const message=document.getElementById('identity-error');
     message.hidden=true;
     try{
-     if(preview)throw Error('School sign-in is temporarily unavailable. You can continue as a guest.');
+     const username=data.username?.trim();
+     if(data.mode==='login'&&data.role==='student'&&username?.toLowerCase()===demoUsername){
+      if(data.password!==demoPassword)throw Error('The demo username or password is incorrect.');
+      demoReturn??={state,preview,lessons};
+      preview=createPreview();
+      state=preview.state;
+      Object.assign(state,{demo:true,guest:false});
+      state.profile.name='Demo Student';
+      lessons=preview.lessons;
+      assignments=[];parentChildren=[];parentChild='';
+      resetSmartArabic();
+      location.hash='home';
+      routeChange();
+      break;
+     }
+     if(preview)throw Error('School accounts are temporarily unavailable. Try the Student demo or continue as a guest.');
      if(data.mode==='forgot'){
-      await api('recover',{email:data.email});
+      await api('recover',{email:username});
       notify('If the account is eligible, a reset link will be sent.');
      }else if(data.mode==='reset'){
       await api('reset',{token:args[0],password:data.password});
       location.hash='login/'+signInRole;
       notify('Password updated. Sign in with the new password.');
      }else{
-      state=await api('login',{email:data.email,password:data.password,role:data.role,remember:data.remember==='on'});
+      state=await api('login',{email:username,password:data.password,role:data.role,remember:data.remember==='on'});
       resetSmartArabic();
       parentChildren=[];parentChild='';
       location.hash=dashboards[state.role]||'home';
