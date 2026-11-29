@@ -33,6 +33,11 @@ export function arcadeBoard(game,options,seed,position,level,assist){
  return {game,map,spawn,player:spawn,targets,level,assist,tick:0,score:0,shield:0,dots:new Set(),hit:null,bumps:0,enemy:[5,0],orb:[5,6],orbUsed:false,trail:[],direction:'e',seed,position};
 }
 export function arcadeStep(board,action){
+ if(action==='c'&&board.game==='maze'&&board.hit!==null){
+  board.declined=board.hit;
+  board.hit=null;
+  return;
+ }
  if(board.hit!==null||!['n','e','s','w','.','x'].includes(action))return;
  board.tick++;
  if(board.game!=='maze'){variantStep(board,action);return;}
@@ -40,7 +45,7 @@ export function arcadeStep(board,action){
  const player=moved(board.player,action);
  if(walkable(board.map,player))board.player=player;
  if(!board.dots.has(key(board.player))){board.dots.add(key(board.player));board.score++;}
- if(!board.orbUsed&&same(board.player,board.orb)){board.shield=12;board.orbUsed=true;board.score+=5;}
+ if(!board.orbUsed&&same(board.player,board.orb)){board.shield=12;board.orbUsed=true;board.score+=25;}
  if(!board.assist&&board.tick%(5-board.level)===0){
   const order=(board.seed+board.position)%2===0?[0,1]:[1,0];
   const choices=order.map(axis=>board.enemy.map((value,i)=>i===axis?value+Math.sign(board.player[i]-value):value));
@@ -50,7 +55,8 @@ export function arcadeStep(board,action){
   board.player=board.spawn;board.enemy=[5,0];board.bumps++;board.shield=5;return;
  }
  const hit=board.targets.findIndex(target=>same(target,board.player));
- if(hit>=0)board.hit=hit;
+ if(hit!==board.declined)board.declined=undefined;
+ if(hit>=0&&hit!==board.declined)board.hit=hit;
 }
 export function replayArcade(config,options,position,inputs){
  const board=arcadeBoard(config.game,options,config.seed,position,config.level,config.assist);

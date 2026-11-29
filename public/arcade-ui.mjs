@@ -87,7 +87,7 @@ function vehicle(ctx,x,y,paint){
  slab(ctx,x-5,y-13,3,3,1,'#fff3b8');
  slab(ctx,x+2,y-13,3,3,1,'#fff3b8');
 }
-function stage(board,canvas,soft){
+function stage(board,canvas,soft,player=board.player){
  const ctx=canvas.getContext('2d');
  scenery(board,ctx,soft);
  if(board.game==='maze'){
@@ -111,7 +111,7 @@ function stage(board,canvas,soft){
  });
  if(board.shield)glow(ctx,...center(board.player),18,'#91efff','#0c92b9');
  for(const part of board.trail)glow(ctx,...center(part),8,'#a9df94','#267053');
- const [x,y]=center(board.player);
+ const [x,y]=center(player);
  if(board.game==='launch'){
   ctx.strokeStyle='#d2ecff';ctx.lineWidth=2;ctx.setLineDash([3,5]);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(...center([board.angle/3,3]));ctx.stroke();ctx.setLineDash([]);
  }
@@ -125,6 +125,15 @@ function stage(board,canvas,soft){
   ctx.fillStyle=gradient(ctx,x-12,y,x+12,y,'#d3edf9','#4a80af');
   ctx.beginPath();ctx.moveTo(x,y-16);ctx.lineTo(x+13,y+9);ctx.lineTo(x+4,y+6);ctx.lineTo(x-4,y+6);ctx.lineTo(x-13,y+9);ctx.closePath();ctx.fill();
   glow(ctx,x,y-2,4,'#deffff','#166da3');
+ }else if(board.game==='maze'){
+  shadow(ctx,x,y,13);
+  ctx.save();ctx.translate(x,y);
+  ctx.rotate({e:0,s:Math.PI/2,w:Math.PI,n:-Math.PI/2}[board.direction]||0);
+  const bite=soft?.22:.14+(board.tick%3)*.18;
+  ctx.fillStyle=gradient(ctx,-11,-12,10,13,'#ffe2a1','#c8752e');
+  ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,13,bite,Math.PI*2-bite);ctx.closePath();ctx.fill();
+  glow(ctx,1,-6,2,'#524023','#2f221f');
+  ctx.restore();
  }else{
   shadow(ctx,x,y,13);
   glow(ctx,x,y+3,11,board.game==='snake'?'#bfe7a4':'#82d3ff',board.game==='snake'?'#216f50':'#0d426c');
@@ -138,16 +147,29 @@ export function mountArcade(root,{gameRun,profile,api,onFinish,notify}){
  canvas.width=logicalWidth;canvas.height=logicalHeight;
  const soft=profile.mode!=='Normal'||profile.motion;
  const {config}=gameRun;
+ const maze=config.game==='maze';
+ const interval=[210,160,125,95][config.level]+(soft?55:0);
  const newBoard=()=>arcadeBoard(config.game,gameRun.next.options.length,config.seed,gameRun.turn,config.level,config.assist);
- let board=newBoard(), inputs='', active=true, paused=false, waiting=false, held=null, clock=0;
+ let board=newBoard(), inputs='', active=true, paused=false, waiting=false, held=null, direction=null, clock=0;
+ let previousPlayer=board.player,smoothUntil=0,swipeStart;
  const abort=new AbortController(), {signal}=abort;
  const status=root.querySelector('#arcade-status'), score=root.querySelector('#arcade-score'), pause=root.querySelector('#arcade-pause');
+ const confirm=document.createElement('dialog');
+ confirm.className='arcade-confirm';
+ confirm.setAttribute('aria-labelledby','arcade-confirm-title');
+ confirm.innerHTML='<h2 id="arcade-confirm-title"></h2><bdi lang="ar" dir="rtl" class="ar"></bdi><p>Would you like to confirm your answer?</p><div class="row"><button type="button" class="btn" data-confirm>Yes, confirm answer</button><button type="button" class="btn outline" data-decline autofocus>No, continue playing</button></div>';
+ if(maze)root.querySelector('.arcade-frame').append(confirm);
+ const drawPlayer=time=>{
+  if(!maze||soft||!smoothUntil)return board.player;
+  const fraction=Math.max(0,Math.min(1,1-(smoothUntil-time)/interval));
+  return board.player.map((value,index)=>previousPlayer[index]+(value-previousPlayer[index])*fraction);
+ };
  const describe=()=>{
   root.querySelector('#arcade-prompt').textContent=gameRun.next.prompt;
   root.querySelectorAll('[data-rune]').forEach((item,i)=>{item.hidden=i>=gameRun.next.options.length;item.querySelector('bdi').textContent=gameRun.next.options[i]||'';});
   root.querySelector('#arcade-checkpoint').textContent='Checkpoint '+(gameRun.position+1)+' / '+gameRun.total;
  };
- const draw=()=>{
+ const draw=(time=performance.now())=>{
   const cssWidth=canvas.getBoundingClientRect().width||logicalWidth;
   const pixels=Math.round(cssWidth*Math.min(3,window.devicePixelRatio||1));
   const pixelHeight=Math.max(1,Math.round(pixels*logicalHeight/logicalWidth));
@@ -155,7 +177,7 @@ export function mountArcade(root,{gameRun,profile,api,onFinish,notify}){
    canvas.width=pixels;canvas.height=pixelHeight;
   }
   canvas.getContext('2d').setTransform(pixels/logicalWidth,0,0,pixelHeight/logicalHeight,0,0);
-  stage(board,canvas,soft);
+  stage(board,canvas,soft,drawPlayer(time));
   score.textContent=gameRun.score+board.score;
   canvas.setAttribute('aria-label',cabinets[config.game].title+' playfield. Player at column '+(board.player[0]+1)+', row '+(board.player[1]+1)+'.');
  };
@@ -165,41 +187,81 @@ export function mountArcade(root,{gameRun,profile,api,onFinish,notify}){
   status.textContent=value?'Paused.':'Game resumed.';
  };
  async function send(){
-  waiting=true;held=null;
+  waiting=true;held=null;direction=null;
   try{
    const result=await api('arcade/move',{id:gameRun.id,turn:gameRun.turn,inputs});
    if(!active)return;
    Object.assign(gameRun,result);
    if(result.done){onFinish(result);return;}
-   board=newBoard();inputs='';describe();draw();
-   status.textContent=result.correct?(result.combo%3===0?'Combo bonus! Next checkpoint.':'Correct. Next checkpoint.'):'Try again. Choose another route.';
+   board=newBoard();previousPlayer=board.player;smoothUntil=0;inputs='';describe();draw();
+   status.textContent=result.correct?([3,5].includes(result.combo)?'Combo bonus! Next checkpoint.':'Correct. Next checkpoint.'):'That option does not match the prompt. Try another rune.';
   }catch(error){
    if(!active)return;
    status.textContent=error.message;
-   board=newBoard();inputs='';draw();
+   board=newBoard();previousPlayer=board.player;smoothUntil=0;inputs='';draw();
   }finally{waiting=false;}
  }
  function move(action){
   if(!active||paused||waiting||board.hit!==null)return;
   if(inputs.length>=2500){board=newBoard();inputs='';status.textContent='Checkpoint restarted.';}
   const bumps=board.bumps;
+  previousPlayer=board.player;
   arcadeStep(board,action);inputs+=action;
+  if(maze&&action!=='.')board.direction=action;
+  smoothUntil=maze&&board.bumps===bumps?performance.now()+interval:0;
   draw();
   if(bumps!==board.bumps)status.textContent='Obstacle hit. Back at the checkpoint.';
-  if(board.hit!==null)void send();
+  if(board.hit!==null){
+   if(!maze){void send();return;}
+   direction=null;
+   confirm.querySelector('h2').textContent='You selected Option '+ident[board.hit]+'.';
+   const word=gameRun.next.options[board.hit];
+   const choice=confirm.querySelector('bdi');choice.textContent=word;choice.lang=/\p{Script=Arabic}/u.test(word)?'ar':'en';choice.dir='auto';
+   smoothUntil=0;draw();
+   confirm.showModal();
+  }
+ }
+ function decline(){
+  confirm.close();
+  arcadeStep(board,'c');inputs+='c';
+  canvas.focus({preventScroll:true});
+  status.textContent='Choose any direction to keep playing.';
+ }
+ confirm.querySelector('[data-decline]').addEventListener('click',decline,{signal});
+ confirm.querySelector('[data-confirm]').addEventListener('click',()=>{confirm.close();canvas.focus({preventScroll:true});void send();},{signal});
+ confirm.addEventListener('cancel',event=>{event.preventDefault();decline();},{signal});
+ function input(action){
+  if(!maze){move(action);return;}
+  if(!['n','e','s','w'].includes(action)||paused||waiting||confirm.open)return;
+  direction=action;
+  clock=performance.now();
+  move(action);
  }
  function frame(time){
   if(!active)return;
-  if(!paused&&!waiting&&time-clock>=([210,160,125,95][config.level]+(soft?55:0))){
+  if(!paused&&!waiting&&!confirm.open&&time-clock>=interval){
    clock=time;
-   if(!config.assist||held||board.projectile||board.launch)move(held||'.');
+   if(maze){if(direction)move(direction);}
+   else if(!config.assist||held||board.projectile||board.launch)move(held||'.');
   }
+  if(maze&&!soft&&smoothUntil&&time<=smoothUntil+20&&!paused&&!confirm.open)draw(time);
   request=requestAnimationFrame(frame);
  }
  root.querySelectorAll('[data-move]').forEach(control=>{
   const action=control.dataset.move;
-  control.addEventListener('click',()=>move(action),{signal});
+  control.addEventListener('click',()=>input(action),{signal});
  });
+ if(maze){
+  canvas.tabIndex=0;
+  canvas.style.touchAction='none';
+  canvas.addEventListener('pointerdown',event=>{swipeStart=[event.clientX,event.clientY];canvas.setPointerCapture(event.pointerId);},{signal});
+  canvas.addEventListener('pointerup',event=>{
+   if(!swipeStart)return;
+   const dx=event.clientX-swipeStart[0],dy=event.clientY-swipeStart[1];swipeStart=null;
+   if(Math.max(Math.abs(dx),Math.abs(dy))>=14)input(Math.abs(dx)>Math.abs(dy)?dx<0?'w':'e':dy<0?'n':'s');
+  },{signal});
+  canvas.addEventListener('pointercancel',()=>{swipeStart=null;},{signal});
+ }
  if(config.game==='ninja')canvas.addEventListener('pointerup',event=>{
   const rect=canvas.getBoundingClientRect();
   const x=Math.floor((event.clientX-rect.left)*width/rect.width),y=Math.floor((event.clientY-rect.top)*height/rect.height);
@@ -209,20 +271,20 @@ export function mountArcade(root,{gameRun,profile,api,onFinish,notify}){
  },{signal});
  pause.addEventListener('click',()=>setPause(!paused),{signal});
  document.addEventListener('keydown',event=>{
-  if(!active||event.altKey||event.ctrlKey||event.metaKey||event.target.closest('input,select,textarea'))return;
+  if(!active||confirm.open||event.altKey||event.ctrlKey||event.metaKey||event.target.closest('input,select,textarea'))return;
   if(event.key.toLowerCase()==='p'){event.preventDefault();if(!event.repeat)setPause(!paused);return;}
   const action=keyboard[event.key]||keyboard[event.key.toLowerCase()];
   if(!action||(action==='x'&&event.target.closest('button,a')))return;
   event.preventDefault();
-  if(!event.repeat){held=action==='x'?null:action;move(action);}
+  if(!event.repeat){held=action==='x'?null:action;input(action);}
  },{signal});
  document.addEventListener('keyup',event=>{if(held===(keyboard[event.key]||keyboard[event.key.toLowerCase()]))held=null;},{signal});
  document.addEventListener('visibilitychange',()=>{if(document.hidden&&!paused)setPause(true);},{signal});
  window.addEventListener('blur',()=>{if(!paused)setPause(true);},{signal});
- const resize=new ResizeObserver(draw);
+ const resize=new ResizeObserver(()=>draw());
  resize.observe(canvas.parentElement);
- window.addEventListener('resize',draw,{signal});
+ window.addEventListener('resize',()=>draw(),{signal});
  describe();draw();
  let request=requestAnimationFrame(frame);
- return ()=>{active=false;cancelAnimationFrame(request);abort.abort();resize.disconnect();};
+ return ()=>{active=false;cancelAnimationFrame(request);abort.abort();resize.disconnect();if(confirm.open)confirm.close();};
 }

@@ -18,6 +18,16 @@ export function routeToRune(config,count,turn,index){
  throw Error('Rune cannot be reached');
 }
 
+test('a declined maze option stays clear until the player leaves and returns',()=>{
+ const config={game:'maze',seed:0,level:0,assist:true};
+ const path=routeToRune(config,4,0,0);
+ const hit=replayArcade(config,4,0,path);
+ assert.equal(hit.hit,0);
+ const declined=replayArcade(config,4,0,path+'c.');
+ assert.equal(declined.hit,null);
+ assert.equal(declined.score,hit.score);
+ assert.equal(replayArcade(config,4,0,path+'cew').hit,0);
+});
 test('maze movement, wall collision, energy and all target routes',()=>{
  const config={game:'maze',level:0,assist:true};
  for(let seed=0;seed<12;seed++)for(let turn=0;turn<4;turn++)for(let target=0;target<4;target++){

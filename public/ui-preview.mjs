@@ -97,7 +97,11 @@ export function createPreview(demo,role='student'){
     if(board.hit===null)throw Error('Reach an answer rune first.');
     const correct=q.options[board.hit]===q.answer;
     run.combo=correct?run.combo+1:0;
-    if(correct){run.position++;run.score+=board.score+100+(run.combo%3===0?50:0);}
+    if(correct){
+     run.position++;
+     const bonus=run.config.game==='maze'?(run.combo===5?150:run.combo===3?50:0):(run.combo%3===0?50:0);
+     run.score+=board.score+100+bonus;
+    }
     else run.misses++;
     run.turn++;
     const {position,turn,combo}=run;

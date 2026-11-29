@@ -32,16 +32,18 @@ export function arcadeService({run,one,query,transact,fail,award,id,randomInt,da
   },
   move(user,body){
    return transact(async()=>{
-    if(typeof body.id!=='string'||typeof body.inputs!=='string'||!/^([nesw.x]){1,2500}$/.test(body.inputs))fail(400,'Send a valid movement sequence.');
+    if(typeof body.id!=='string'||typeof body.inputs!=='string'||!/^([nesw.xc]){1,2500}$/.test(body.inputs))fail(400,'Send a valid movement sequence.');
     const row=await one('SELECT * FROM arcade_runs WHERE id=? AND uid=?',body.id,user.id);
     if(!row||row.done||row.turn!==body.turn)fail(409,'This turn has already ended.');
+    if(row.game!=='maze'&&body.inputs.includes('c'))fail(400,'Send a valid movement sequence.');
     const list=JSON.parse(row.questions),q=list[row.position],config=JSON.parse(row.config);
     const board=replayArcade(config,q.options.length,row.turn,body.inputs);
     if(board.hit===null)fail(422,'Reach an answer rune before submitting.');
     const correct=q.options[board.hit]===q.answer;
     const combo=correct?row.combo+1:0;
     const position=row.position+Number(correct),done=position===list.length;
-    const score=row.score+(correct?board.score+100+(combo%3===0?50:0):0)+(done?250:0);
+    const bonus=row.game==='maze'?(combo===5?150:combo===3?50:0):(combo%3===0?50:0);
+    const score=row.score+(correct?board.score+100+bonus:0)+(done?250:0);
     const misses=row.misses+Number(!correct);
     await run('UPDATE arcade_runs SET position=?,turn=turn+1,misses=?,score=?,combo=?,done=? WHERE id=?',position,misses,score,combo,+done,row.id);
     await studyWord(user.id,q.item,correct);
