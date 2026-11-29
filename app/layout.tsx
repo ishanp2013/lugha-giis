@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   title: "LUGHA — Play. Learn. Connect.",
   description: "An Arabic learning adventure and arcade. A GIIS Student Innovation.",
   icons: {
-    icon: { url: "/giis-logo.png", type: "image/png" },
+    icon: { url: "/giis-favicon.png", type: "image/png", sizes: "64x64" },
   },
 };
 
