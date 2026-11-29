@@ -10,13 +10,43 @@ const previewState={
 const mix=list=>list.map(value=>({value,order:Math.random()})).sort((a,b)=>a.order-b.order).map(x=>x.value);
 const publicQuestion=({answer,...question})=>question;
 
-export function createPreview(){
+export function createPreview(demo,role='student'){
  const current=structuredClone(previewState);
+ if(demo){
+  Object.assign(current,{demo:true,guest:false,role});
+  current.profile.name='Demo '+role[0].toUpperCase()+role.slice(1);
+ }
  let run;
  return {
   state:current,
   lessons,
   request(path,body){
+   if(demo&&role==='parent'&&path==='parent/children'){
+    const child=demo.student.state;
+    return [{id:'demo-student',name:child.profile.name,grade:'Fictional learner',lessons:child.completed.length,videos:0,xp:child.xp,total:lessons.length,games:child.arcadeBests,recent:child.activity,assignments:[],recommendation:'Try an Arcade round as the demo student to see the result here.'}];
+   }
+   if(demo&&role==='teacher'){
+    if(path==='classrooms')return demo.rooms;
+    if(path==='classroom/create'){
+     const name=body.name?.trim().slice(0,60);
+     if(!name)throw Error('Enter a classroom name.');
+     const id=crypto.randomUUID().slice(0,8).toUpperCase();
+     demo.rooms.push({id,name,visible:0});
+     return {code:id};
+    }
+    if(path.startsWith('classroom/')){
+     const room=demo.rooms.find(item=>item.id===body?.room);
+     if(!room)throw Error('Choose a demo classroom.');
+     if(path==='classroom/report'||path==='classroom/learning')return [];
+     if(path==='classroom/assignments')return demo.assignments.filter(item=>item.room===room.id);
+     if(path==='classroom/assign'){
+      const title=body.title?.trim()||'Activity assignment';
+      demo.assignments.push({room:room.id,title,lesson:body.lesson,assigned:0,completed:0});
+      return {saved:true};
+     }
+     if(path==='classroom/visibility'){room.visible=Number(Boolean(body.visible));return {saved:true};}
+    }
+   }
    if(path==='settings'){Object.assign(current.profile,body);return current;}
    if(path==='assignments'||path==='classroom-rankings')return [];
    if(path==='study'){
@@ -52,6 +82,7 @@ export function createPreview(){
     const previous=current.arcadeBests.find(x=>x.game===game);
     const best=!previous||score>previous.score?{game,score,accuracy}:previous;
     current.arcadeBests=[...current.arcadeBests.filter(x=>x.game!==game),best];
+    if(demo)current.activity=[{kind:'arcade',target:game,at:new Date().toISOString()},...current.activity].slice(0,30);
     return {correct,done:true,position,turn,combo,score,accuracy,best,earned:false,state:current};
    }
    throw Error('This feature needs a connected database. You can play the Arcade or browse lessons in this preview.');

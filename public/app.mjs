@@ -24,7 +24,10 @@ let state,lessons=[],route='home',args=[],round,study,toastTimer,playing,recogni
 let parentChildren=[],parentChild='',signInRole='student',accountRequest=0;
 let preview, earcons, gameRun, disposeArcade=()=>{}, branding={logo:false};
 let demoReturn;
-const demoUsername='demo-student',demoPassword='LughaPlay26!';
+const demoCredentials={student:['demo-student','LughaPlay26!'],parent:['demo-parent','LughaFamily26!'],teacher:['demo-teacher','LughaTeach26!']};
+const demoWorkspace={rooms:[],assignments:[]};
+const demoPortals={student:createPreview(demoWorkspace,'student'),parent:createPreview(demoWorkspace,'parent'),teacher:createPreview(demoWorkspace,'teacher')};
+demoWorkspace.student=demoPortals.student;
 let tutor={topic:null,history:[],ai:false},video=null,writing={index:0,dictation:false},filters={},assignments=[];
 let resetSmartArabic=()=>{};
 async function api(path,data){
@@ -47,6 +50,14 @@ function apply(){
 }
 function chrome(){
  const links=(list)=>list.map(([id,title,symbol])=>'<a href="#'+id+'" class="nav-link '+(route===id?'active':'')+'" '+(route===id?'aria-current="page"':'')+'>'+icon(symbol)+escape(title)+'</a>').join('');
+ if(state.role==='parent'||state.role==='teacher'){
+  const parent=state.role==='parent', label=parent?'Parent Portal':'Teacher Portal';
+  const portalLinks=[[state.role,parent?'Family overview':'My Classrooms',parent?'chart':'map'],['settings','Settings','settings']];
+  $('#sidebar').innerHTML='<a href="#'+state.role+'" class="brand"><span class="logo" lang="ar">ل</span><span>LUGHA<small>'+label+'</small></span></a><nav aria-label="'+label+'">'+links(portalLinks)+'</nav>';
+  $('#mobile').innerHTML=links(portalLinks);
+  $('#topbar').innerHTML='<div class="top-heading">'+schoolLogo('header-logo')+'<span class="crumb">'+label+'</span></div>'+btn('Sign out','logout','outline small');
+  return;
+ }
  $('#sidebar').innerHTML='<a href="#home" class="brand"><span class="logo" lang="ar">ل</span><span>LUGHA<small>A GIIS Student Innovation</small></span></a><div class="label nav-label">Explore</div><nav aria-label="Explore">'+links(nav.slice(0,6))+'</nav><div class="label nav-label">Your journey</div><nav aria-label="Your journey">'+links(nav.slice(6).concat(state.role==='parent'?[['parent','Family progress','chart']]:state.role==='teacher'?[['teacher','Classrooms','chart']]:state.role==='admin'?[['admin','Content Studio','pen']]:[]))+'</nav><div class="sidebar-bottom"><a class="mode-link" href="#settings">'+icon('help')+'Accessibility</a></div>';
  $('#mobile').innerHTML=links([nav[0],nav[1],nav.find(item=>item[0]==='videos'),nav[2],['more','More','more']]);
  $('#topbar').innerHTML='<div class="top-heading">'+schoolLogo('header-logo')+'<span class="crumb">'+escape(nav.find(x=>x[0]===route)?.[1]||({world:'Adventure',lesson:'Adventure',activity:'Practice',materials:'Study Materials',teacher:'Classrooms',admin:'Content Studio',more:'Explore'})[route]||'LUGHA')+'</span></div><div class="top-stats"><a href="#progress" class="chip" aria-label="'+state.streak+' day streak"><span class="fire">'+icon('flame')+'</span>'+state.streak+'</a><a href="#rewards" class="chip" aria-label="'+state.gems+' gems"><span class="gem">'+icon('gem')+'</span>'+state.gems+'</a><a href="#progress" class="chip"><span class="xp">'+icon('bolt')+'</span>'+state.xp+' XP</a><button class="avatar" data-action="'+(state.guest?'account':'profile')+'" aria-label="Account">'+escape(cosmetics[state.profile.equipped]?.[2]||state.profile.avatar)+'</button></div>';
@@ -106,7 +117,7 @@ function gameGrid(){
 function home(){
  const next=recommended();
  const start=state.completed.length||state.study.length?'Continue learning':'Start learning';
- return '<div class="welcome"><div><div class="label">Your learning dashboard</div><h1>Marhaban, '+escape(state.profile.name)+'! <span aria-hidden="true">✦</span></h1><p>Choose your next mission and explore with Noor.</p></div>'+link(icon('settings')+' Accessibility','settings','outline small')+'</div><div class="dashboard"><div class="stack"><section class="hero" aria-label="Noor the desert fox welcomes you"><div class="hero-content"><span class="eyebrow">Your next lesson</span><h2>'+escape(worlds[next.world][0])+'</h2><p>'+escape(next.title)+' with Noor.</p>'+link(icon('play')+' '+start,'lesson/'+next.id)+'</div></section><section class="panel"><div class="heading"><h2>The World of LUGHA</h2><a href="#adventure">View map</a></div><div class="world-list">'+worlds.slice(0,3).map(worldRow).join('')+'</div></section>'+missionDeck()+'<section class="panel"><h3>School values challenge</h3><p>Explore Emirati heritage while crossing the map.</p>'+link('Play Cultural Explorer','arcade/cross/6','subtle small')+'</section></div><div class="stack">'+levelPanel()+'<section class="panel quest"><div class="quest-title"><div class="tile-icon">'+icon('target')+'</div><div><h3>Daily quest</h3><div class="meta">100 XP · 10 gems</div></div></div><p>'+ (state.daily?'Quest complete!':'Complete 2 lessons today.')+'</p>'+progress(state.dailyCount*50,'Daily quest')+'<span class="meta">'+Math.min(state.dailyCount,2)+' / 2 lessons</span>'+link(state.daily?'View progress':'Continue quest',state.daily?'progress':'lesson/'+next.id,'subtle wide small')+'</section><section class="panel"><div class="heading"><h3>Quick practice</h3></div>'+[['games','Word Match','Learn through play','game','mint'],['tutor','Practise with Layla','Arabic conversation','chat','pink'],['writing','Writing Lab','Build handwriting skills','pen','blue']].map(([dest,title,detail,symbol,color])=>'<a class="quick" href="#'+(dest==='games'?'game/0':dest)+'"><span class="tile-icon '+color+'">'+icon(symbol)+'</span><span><strong>'+title+'</strong><span class="meta">'+detail+'</span></span></a>').join('')+'</section>'+records()+'</div></div>';
+ return '<div class="welcome"><div><div class="label">Student Portal</div><h1>Marhaban, '+escape(state.profile.name)+'! <span aria-hidden="true">✦</span></h1><p>Choose your next mission and explore with Noor.</p></div>'+link(icon('settings')+' Accessibility','settings','outline small')+'</div><div class="dashboard"><div class="stack"><section class="hero" aria-label="Noor the desert fox welcomes you"><div class="hero-content"><span class="eyebrow">Your next lesson</span><h2>'+escape(worlds[next.world][0])+'</h2><p>'+escape(next.title)+' with Noor.</p>'+link(icon('play')+' '+start,'lesson/'+next.id)+'</div></section><section class="panel"><div class="heading"><h2>The World of LUGHA</h2><a href="#adventure">View map</a></div><div class="world-list">'+worlds.slice(0,3).map(worldRow).join('')+'</div></section>'+missionDeck()+'<section class="panel"><h3>School values challenge</h3><p>Explore Emirati heritage while crossing the map.</p>'+link('Play Cultural Explorer','arcade/cross/6','subtle small')+'</section></div><div class="stack">'+levelPanel()+'<section class="panel quest"><div class="quest-title"><div class="tile-icon">'+icon('target')+'</div><div><h3>Daily quest</h3><div class="meta">100 XP · 10 gems</div></div></div><p>'+ (state.daily?'Quest complete!':'Complete 2 lessons today.')+'</p>'+progress(state.dailyCount*50,'Daily quest')+'<span class="meta">'+Math.min(state.dailyCount,2)+' / 2 lessons</span>'+link(state.daily?'View progress':'Continue quest',state.daily?'progress':'lesson/'+next.id,'subtle wide small')+'</section><section class="panel"><div class="heading"><h3>Quick practice</h3></div>'+[['games','Word Match','Learn through play','game','mint'],['tutor','Practise with Layla','Arabic conversation','chat','pink'],['writing','Writing Lab','Build handwriting skills','pen','blue']].map(([dest,title,detail,symbol,color])=>'<a class="quick" href="#'+(dest==='games'?'game/0':dest)+'"><span class="tile-icon '+color+'">'+icon(symbol)+'</span><span><strong>'+title+'</strong><span class="meta">'+detail+'</span></span></a>').join('')+'</section>'+records()+'</div></div>';
 }
 function worldPage(){
  const index=Number(args[0]), world=worlds[index];
@@ -240,7 +251,7 @@ function parentPage(){
  if(state.role!=='parent')return intro('Family progress','Sign in with an authorised parent account.')+btn('School sign-in','account');
  const children=parentChildren;
  const child=children.find(x=>x.id===parentChild)||children[0];
- return schoolLogo()+intro('Family progress','View learning progress for students linked to your account.')+'<section class="panel" id="family-content">'+(!child?'<p>No linked students are available.</p>':'<label>Student<select id="parent-child">'+children.map(x=>'<option value="'+escape(x.id)+'" '+(x.id===child.id?'selected':'')+'>'+escape(x.name)+'</option>').join('')+'</select></label><h2 style="margin-top:18px">'+escape(child.name)+'</h2><p>'+escape(child.grade||'')+'</p><div class="grid">'+card('▤','Lessons',child.lessons)+card('▶','Video checks',child.videos)+card('✦','XP',child.xp)+'</div><h3 style="margin-top:16px">Arcade records</h3>'+(child.games.map(x=>'<p>'+escape(cabinets[x.game]?.title||x.game)+' · '+x.score+' points · '+x.accuracy+'% accuracy</p>').join('')||'<p>No completed Arcade rounds yet.</p>')+'<h3>Curriculum progress</h3><p>'+child.lessons+' of '+child.total+' lessons completed</p>'+progress(child.total?100*child.lessons/child.total:0,'Curriculum progress')+'<h3>Recent learning</h3>'+(child.recent.map(entry=>'<p>'+escape(lessons.find(x=>x.id===entry.target)?.title||cabinets[entry.target]?.title||entry.kind)+' · '+escape(entry.at.slice(0,10))+'</p>').join('')||'<p>No activity yet.</p>')+'<h3>Next step</h3><p>'+escape(child.recommendation)+'</p><h3>Classroom assignments</h3>'+assignmentList(child.assignments||[]))+'</section>';
+ return portalHeader('parent','Parent Portal','Follow your child’s learning journey.')+'<section class="panel" id="family-content">'+(!child?'<p>No linked students are available.</p>':'<label>Student<select id="parent-child">'+children.map(x=>'<option value="'+escape(x.id)+'" '+(x.id===child.id?'selected':'')+'>'+escape(x.name)+'</option>').join('')+'</select></label><h2 style="margin-top:18px">'+escape(child.name)+'</h2><p>'+escape(child.grade||'')+'</p><div class="grid">'+card('▤','Lessons',child.lessons)+card('▶','Video checks',child.videos)+card('✦','XP',child.xp)+'</div><h3 style="margin-top:16px">Arcade records</h3>'+(child.games.map(x=>'<p>'+escape(cabinets[x.game]?.title||x.game)+' · '+x.score+' points · '+x.accuracy+'% accuracy</p>').join('')||'<p>No completed Arcade rounds yet.</p>')+'<h3>Curriculum progress</h3><p>'+child.lessons+' of '+child.total+' lessons completed</p>'+progress(child.total?100*child.lessons/child.total:0,'Curriculum progress')+'<h3>Recent learning</h3>'+(child.recent.map(entry=>'<p>'+escape(lessons.find(x=>x.id===entry.target)?.title||cabinets[entry.target]?.title||entry.kind)+' · '+escape(entry.at.slice(0,10))+'</p>').join('')||'<p>No activity yet.</p>')+'<h3>Next step</h3><p>'+escape(child.recommendation)+'</p><h3>Classroom assignments</h3>'+assignmentList(child.assignments||[]))+'</section>';
 }
 function preferenceForm(onboarding=false){
  const p=state.profile;
@@ -301,8 +312,11 @@ async function sendTutor(message,submit){
   if(submit){submit.disabled=false;submit.textContent='Send';}
  }
 }
+function portalHeader(role,title,description){
+ return '<section class="portal-heading portal-'+role+'">'+icon(role==='teacher'?'pen':role==='parent'?'chart':'map')+'<div>'+intro(title,description)+'</div></section>';
+}
 function teacherPage(){
- return schoolLogo()+intro('Classrooms','Create a private classroom, assign lessons and view participation.')+'<div class="grid two"><section class="panel"><form id="class-create"><label>Classroom name<input name="name" maxlength="60" required></label><button class="btn">Create classroom</button></form></section><section class="panel" id="class-list"><p>Loading classrooms…</p></section></div><div id="class-detail"></div>';
+ return portalHeader('teacher','Teacher Portal','Organise classrooms, assign activities and review participation.')+'<div class="grid two"><section class="panel"><h2>Create a classroom</h2><form id="class-create"><label>Classroom name<input name="name" maxlength="60" required></label><button class="btn">Create classroom</button></form></section><section class="panel"><h2>My Classrooms</h2><div id="class-list"><p>Loading classrooms…</p></div></section></div><div id="class-detail"></div>';
 }
 async function loadClasses(){
  const rooms=await api('classrooms');
@@ -316,7 +330,7 @@ async function showRoom(room){
  if(!node)return;
  node.innerHTML='<div class="panel" style="margin-top:14px"><h2>Classroom report</h2><p>Join code <strong>'+escape(room)+'</strong></p><form id="assign-form"><input type="hidden" name="room" value="'+escape(room)+'"><label>Assignment name<input name="title" maxlength="80"></label><label>Lesson, video or arcade mission<select name="lesson">'+lessons.map(x=>'<option value="'+x.id+'">'+escape(x.title)+'</option>').join('') +lessons.map(x=>'<option value="videos/'+x.id+'">Video · '+escape(x.title)+'</option>').join('') +Object.entries(cabinets).map(([key,g])=>'<option value="arcade/'+key+'">'+g.title+'</option>').join('')+'</select></label><button class="btn">Assign activity</button></form><div class="table-wrap"><table><thead><tr><th>Learner alias</th><th>XP</th><th>Lessons</th></tr></thead><tbody>'+report.map(x=>'<tr><td>'+escape(x.alias)+'</td><td>'+x.xp+'</td><td>'+x.lessons+'</td></tr>').join('')+'</tbody></table></div><h3>Assignment completion</h3>'+(classWork.map(x=>'<p>'+escape(x.title)+' · '+x.completed+' / '+x.assigned+' learners</p>').join('')||'<p>No assignments yet.</p>')+btn('Export CSV','export:'+room,'outline small')+' '+btn(visible?'Hide classroom leaderboard':'Enable classroom leaderboard','visibility:'+room+':'+(visible?'no':'yes'),'outline small')+'</div>';
  node.insertAdjacentHTML('beforeend','<section class="panel" style="margin-top:14px"><h3>Classroom learning overview</h3><label>Find a learner<input id="learner-filter" type="search"></label><div id="learner-list">'+(learners.map(row=>'<article class="panel" data-learner="'+escape(row.name.toLowerCase())+'"><h3>'+escape(row.name)+'</h3><p>'+escape(row.grade||'')+' · '+row.lessons+' lessons · '+row.games+' games</p><p>'+escape(row.latest?'Last activity '+row.latest.slice(0,10):'No activity yet')+'</p>'+(row.accommodations.length?'<details><summary>Authorised teaching accommodations</summary><p>'+escape(row.accommodations.join(', '))+'</p></details>':'')+'</article>').join('')||'<p>No enrolled learners yet.</p>')+'</div></section>');
- node.insertAdjacentHTML('beforeend','<section class="panel classroom-builder"><h3>Arcade Question Builder</h3><form id="arcade-assign-form"><input type="hidden" name="room" value="'+escape(room)+'"><label>Challenge title<input name="title" maxlength="80" required></label><label>Arcade game<select name="game">'+Object.entries(cabinets).map(([key,game])=>'<option value="'+key+'">'+escape(game.title)+'</option>').join('')+'</select></label><label>Questions<textarea name="questions" required maxlength="8000" aria-describedby="arcade-author-help"></textarea></label><p id="arcade-author-help">Add one question per line, using vertical bars: Prompt | Correct answer | Alternative | Alternative. You can add a third alternative.</p><button class="btn">Assign Arcade challenge</button></form></section>');
+ if(!demoReturn)node.insertAdjacentHTML('beforeend','<section class="panel classroom-builder"><h3>Arcade Question Builder</h3><form id="arcade-assign-form"><input type="hidden" name="room" value="'+escape(room)+'"><label>Challenge title<input name="title" maxlength="80" required></label><label>Arcade game<select name="game">'+Object.entries(cabinets).map(([key,game])=>'<option value="'+key+'">'+escape(game.title)+'</option>').join('')+'</select></label><label>Questions<textarea name="questions" required maxlength="8000" aria-describedby="arcade-author-help"></textarea></label><p id="arcade-author-help">Add one question per line, using vertical bars: Prompt | Correct answer | Alternative | Alternative. You can add a third alternative.</p><button class="btn">Assign Arcade challenge</button></form></section>');
  node.querySelector('#learner-filter').addEventListener('input',event=>{
   const term=event.currentTarget.value.trim().toLowerCase();
   node.querySelectorAll('[data-learner]').forEach(item=>{item.hidden=!item.dataset.learner.includes(term);});
@@ -353,6 +367,7 @@ function loginPage(){
  const mode=recovering?'reset':args[0]==='forgot'?'forgot':'login';
  const role=args[0]==='admin'?adminSignIn:signInRoles.find(item=>item[0]===args[0])||signInRoles[0];
  if(mode==='login')signInRole=role[0];
+ const credentials=demoCredentials[role[0]];
  const logo=schoolLogo();
  return '<section class="identity-layout identity-panel" aria-labelledby="identity-title"><div class="identity-intro"><div class="identity-mark" aria-hidden="true"><span lang="ar">ل</span></div>'+logo+'<h1 id="identity-title">'+(mode==='forgot'?'Reset your password':mode==='reset'?'Choose a new password':'Welcome to LUGHA')+'</h1><p>Play. Learn. Connect.</p></div>'+
  (mode==='login'?(role[0]==='admin'?'<h2>Administrator Login</h2>':'<nav class="identity-roles" aria-label="School sign-in roles">'+signInRoles.map(([id,title])=>'<a href="#login/'+id+'" class="identity-role '+(role[0]===id?'selected':'')+'" '+(role[0]===id?'aria-current="page"':'')+'>'+title+' Login</a>').join('')+'</nav>'):'')+
@@ -363,7 +378,7 @@ function loginPage(){
  '<p id="identity-error" role="alert" hidden></p><button class="btn identity-submit">'+(mode==='forgot'?'Send reset link':mode==='reset'?'Update password':'Log in <span aria-hidden="true">→</span>')+'</button></form>'+
  (mode==='login'?'<p><a href="#login/forgot">Forgot password?</a></p>':'<p><a href="#login/'+signInRole+'">Back to sign-in</a></p>')+
  '<div class="identity-divider">or explore at your pace</div>'+link('Continue as Guest <span aria-hidden="true">→</span>','home','outline identity-guest')+
- (mode==='login'&&role[0]==='student'&&!demoReturn?'<p class="identity-status"><strong>Student demo</strong><br>Username <code>'+demoUsername+'</code><br>Password <code>'+demoPassword+'</code></p>':'')+
+ (mode==='login'&&credentials&&!demoReturn?'<p class="identity-status"><strong>'+role[1]+' demo</strong><br>Username <code>'+credentials[0]+'</code><br>Password <code>'+credentials[1]+'</code></p>':'')+
  (preview&&!demoReturn?'<p class="identity-status" role="status">School accounts are temporarily unavailable.</p>':'')+'</section>';
 }
 function onboarding(){
@@ -606,21 +621,20 @@ document.addEventListener('submit',async event=>{
     message.hidden=true;
     try{
      const username=data.username?.trim();
-     if(data.mode==='login'&&data.role==='student'&&username?.toLowerCase()===demoUsername){
-      if(data.password!==demoPassword)throw Error('The demo username or password is incorrect.');
+     const credentials=Object.hasOwn(demoCredentials,data.role)?demoCredentials[data.role]:null;
+     if(data.mode==='login'&&credentials&&username?.toLowerCase()===credentials[0]){
+      if(data.password!==credentials[1])throw Error('The demo username or password is incorrect.');
       demoReturn??={state,preview,lessons};
-      preview=createPreview();
+      preview=demoPortals[data.role];
       state=preview.state;
-      Object.assign(state,{demo:true,guest:false});
-      state.profile.name='Demo Student';
       lessons=preview.lessons;
       assignments=[];parentChildren=[];parentChild='';
       resetSmartArabic();
-      location.hash='home';
+      location.hash=dashboards[state.role]||'home';
       routeChange();
       break;
      }
-     if(preview)throw Error('School accounts are temporarily unavailable. Try the Student demo or continue as a guest.');
+     if(preview)throw Error('School accounts are temporarily unavailable. Try the demo for your role or continue as a guest.');
      if(data.mode==='forgot'){
       await api('recover',{email:username});
       notify('If the account is eligible, a reset link will be sent.');
