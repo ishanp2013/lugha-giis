@@ -343,14 +343,16 @@ function loginPage(){
  const role=args[0]==='admin'?adminSignIn:signInRoles.find(item=>item[0]===args[0])||signInRoles[0];
  if(mode==='login')signInRole=role[0];
  const logo=schoolLogo();
- return '<div class="identity-layout"><section class="identity-intro">'+logo+'<p class="label">A GIIS Student Innovation</p><h1>Welcome to LUGHA</h1><p>Play. Learn. Connect.</p>'+link('Explore as a guest','home','outline')+'</section><section class="panel identity-panel">'+
- (mode==='login'?(role[0]==='admin'?'<h2>Administrator Login</h2>':'<h2>School sign-in</h2><p>Choose your role to continue.</p><nav class="identity-roles" aria-label="School sign-in roles">'+signInRoles.map(([id,title,symbol,desc])=>'<a href="#login/'+id+'" class="identity-role '+(role[0]===id?'selected':'')+'" '+(role[0]===id?'aria-current="page"':'')+'>'+icon(symbol)+'<strong>'+title+' Login</strong><small>'+desc+'</small></a>').join('')+'</nav>'):'<h2>'+(mode==='forgot'?'Reset your password':'Choose a new password')+'</h2>')+
- (preview?'<p class="identity-status" role="status">School sign-in is unavailable in the public guest preview.</p>':'<form id="account-form"><input type="hidden" name="role" value="'+role[0]+'"><input type="hidden" name="mode" value="'+mode+'">'+
- (mode!=='reset'?'<label>School email<input name="email" type="email" autocomplete="username" required></label>':'')+
- (mode!=='forgot'?'<label>'+(mode==='reset'?'New password':'Password')+'<input id="school-password" name="password" type="password" minlength="'+(mode==='reset'?12:10)+'" maxlength="128" autocomplete="'+(mode==='reset'?'new-password':'current-password')+'" required></label>'+btn('Show password','showpassword','outline small'):'')+
+ return '<section class="identity-layout identity-panel" aria-labelledby="identity-title"><div class="identity-intro"><div class="identity-mark" aria-hidden="true"><span lang="ar">ل</span></div>'+logo+'<h1 id="identity-title">'+(mode==='forgot'?'Reset your password':mode==='reset'?'Choose a new password':'Welcome to LUGHA')+'</h1><p>Play. Learn. Connect.</p></div>'+
+ (mode==='login'?(role[0]==='admin'?'<h2>Administrator Login</h2>':'<nav class="identity-roles" aria-label="School sign-in roles">'+signInRoles.map(([id,title])=>'<a href="#login/'+id+'" class="identity-role '+(role[0]===id?'selected':'')+'" '+(role[0]===id?'aria-current="page"':'')+'>'+title+' Login</a>').join('')+'</nav>'):'')+
+ '<form id="account-form"><input type="hidden" name="role" value="'+role[0]+'"><input type="hidden" name="mode" value="'+mode+'">'+
+ (mode!=='reset'?'<label>Email<input name="email" type="email" autocomplete="username" required></label>':'')+
+ (mode!=='forgot'?'<div class="identity-password"><label>'+(mode==='reset'?'New password':'Password')+'<input id="school-password" name="password" type="password" minlength="'+(mode==='reset'?12:10)+'" maxlength="128" autocomplete="'+(mode==='reset'?'new-password':'current-password')+'" required></label>'+btn('Show password','showpassword','outline small')+'</div>':'')+
  (mode==='login'?'<label class="check"><input name="remember" type="checkbox">Remember me on this device</label>':'')+
- '<p id="identity-error" role="alert" hidden></p><button class="btn">'+(mode==='forgot'?'Send reset link':mode==='reset'?'Update password':'Sign in as '+role[1])+'</button></form>')+
- (mode==='login'&&!preview?'<p><a href="#login/forgot">Forgot password?</a></p>':mode!=='login'?'<p><a href="#login/'+signInRole+'">Back to sign-in</a></p>':'')+'</section></div>';
+ '<p id="identity-error" role="alert" hidden></p><button class="btn identity-submit">'+(mode==='forgot'?'Send reset link':mode==='reset'?'Update password':'Log in <span aria-hidden="true">→</span>')+'</button></form>'+
+ (mode==='login'?'<p><a href="#login/forgot">Forgot password?</a></p>':'<p><a href="#login/'+signInRole+'">Back to sign-in</a></p>')+
+ '<div class="identity-divider">or explore at your pace</div>'+link('Continue as Guest <span aria-hidden="true">→</span>','home','outline identity-guest')+
+ (preview?'<p class="identity-status" role="status">School sign-in is temporarily unavailable. You can still explore as a guest.</p>':'')+'</section>';
 }
 function onboarding(){
  dialog.innerHTML='<div class="heading"><h2>Set up your adventure</h2>'+btn('Close','closedialog','outline small')+'</div><p>Choose the way you want to learn. You can change these preferences later.</p>'+preferenceForm(true);
@@ -358,12 +360,13 @@ function onboarding(){
 }
 function render(){
  if(!state)return;
+ document.body.toggleAttribute('data-identity',route==='login'||route==='recover');
  apply();chrome();
  const views={home:state.role==='parent'?parentPage:state.role==='teacher'?teacherPage:home,adventure:()=>intro('The World of LUGHA','Complete each world’s lessons and boss challenge to unlock the next stop.')+'<div class="panel world-list">'+worlds.map(worldRow).join('')+'</div>',world:worldPage,lesson:lessonPage,game:gamePage,arcade:arcadePage,about,report,login:loginPage,recover:loginPage,activity:activityPage,tutor:tutorPage,writing:writingPage,videos:videosPage,revision,progress:progressPage,materials,rewards,settings:settingsPage,parent:parentPage,teacher:state.role==='teacher'?teacherPage:null,admin:state.role==='admin'?adminPage:null,more:()=>intro('Explore LUGHA','Find a learning activity or manage your account.')+'<div class="grid two">'+nav.concat(state.role==='parent'?[['parent','Family progress','chart']]:state.role==='teacher'?[['teacher','Classrooms','chart']]:state.role==='admin'?[['admin','Content Studio','pen']]:[]).map(([url,title,symbol])=>link(icon(symbol)+' '+title,url,'outline')).join('')+'</div>'};
  disposeArcade();
  const demoBanner=state.demo?'<aside class="panel preview-banner"><strong>Demonstration account</strong><span>Fictional records for testing.</span></aside>':'';
  const previewBanner=preview?'<aside class="panel preview-banner" aria-label="Preview mode"><strong>Guest preview</strong><span>Explore lessons and play the Arcade. Scores and settings last until you refresh.</span></aside>':'';
- main.innerHTML=demoBanner+previewBanner+(Object.hasOwn(views,route)&&views[route]||home)();
+ main.innerHTML=(document.body.hasAttribute('data-identity')?'':demoBanner+previewBanner)+(Object.hasOwn(views,route)&&views[route]||home)();
  mountCanvas();
  if(route==='arcade'&&gameRun&&!gameRun.done)disposeArcade=mountArcade(main,{gameRun,profile:state.profile,api,notify,onFinish(result){state=result.state;render();}});
  if(route==='progress')api('classroom-rankings').then(list=>{
@@ -582,6 +585,7 @@ document.addEventListener('submit',async event=>{
     const message=document.getElementById('identity-error');
     message.hidden=true;
     try{
+     if(preview)throw Error('School sign-in is temporarily unavailable. You can continue as a guest.');
      if(data.mode==='forgot'){
       await api('recover',{email:data.email});
       notify('If the account is eligible, a reset link will be sent.');
