@@ -25,7 +25,7 @@ let parentChildren=[],parentChild='',signInRole='student',accountRequest=0;
 let preview, earcons, gameRun, disposeArcade=()=>{}, branding={logo:false};
 let demoReturn;
 const demoCredentials={student:['demo-student','LughaPlay26!'],parent:['demo-parent','LughaFamily26!'],teacher:['demo-teacher','LughaTeach26!']};
-const demoWorkspace={rooms:[],assignments:[],courses:[]};
+const demoWorkspace={rooms:[{id:'ARABIC26',name:'Demo Arabic Classroom',visible:0}],assignments:[],courses:[],members:new Set()};
 const demoPortals={student:createPreview(demoWorkspace,'student'),parent:createPreview(demoWorkspace,'parent'),teacher:createPreview(demoWorkspace,'teacher')};
 demoWorkspace.student=demoPortals.student;
 let tutor={topic:null,history:[],ai:false},video=null,writing={index:0,dictation:false},filters={},assignments=[];
@@ -214,9 +214,10 @@ function assignmentList(items,withLinks=false){
  return items.length?'<ul class="class-work">'+items.map(item=>'<li><strong>'+escape(item.title)+'</strong><span>'+escape(item.name)+' · '+(item.completed?'Completed':'Pending')+'</span>'+(withLinks?link('Open assignment',assignmentRoute(item.lesson,item.custom?item.id:null),'outline small'):'')+'</li>').join('')+'</ul>':'<p>No assignments yet.</p>';
 }
 function classroomPage(){
- return intro('My Classroom','Find work assigned by your Arabic teacher.')+(state.guest||preview
+ const joined=demoReturn?demoWorkspace.rooms.filter(room=>demoWorkspace.members.has(room.id)):[];
+ return intro('My Classroom','Find work assigned by your Arabic teacher.')+(state.guest||state.role!=='student'
   ?'<section class="panel"><p>Use a school student account to view classroom assignments.</p>'+btn('School sign-in','account')+'</section>'
-  :'<section class="panel"><form id="join-form"><label>Classroom joining code<input name="code" required maxlength="20"></label><button class="btn">Join classroom</button></form></section><section class="panel" id="student-assignments"><h2>Assignments</h2>'+assignmentList(assignments,true)+'</section>');
+  :'<section class="panel"><form id="join-form"><label>Classroom joining code<input name="code" required maxlength="20" autocapitalize="characters" spellcheck="false"></label><button class="btn">Join classroom</button></form>'+(demoReturn?'<p>Try the demo class with <strong>ARABIC26</strong>, or use a code made in the Teacher demo in this tab.</p>':'')+(joined.length?'<h3>Joined classrooms</h3><ul>'+joined.map(room=>'<li>'+escape(room.name)+'</li>').join('')+'</ul>':'')+'</section><section class="panel" id="student-assignments"><h2>Assignments</h2>'+assignmentList(assignments,true)+'</section>');
 }
 function videosPage(){
  if(!args[0]||args[0]==='games')return intro('Videos & Games','Watch narrated lessons at your own pace, then practise in the Arcade.')+'<div class="row keypad">'+link('Jump to games','videos/games','outline small')+'</div><div class="grid">'+worlds.map((world,i)=>{const lesson=lessons.find(x=>x.world===i);return card(icon('video'),world[0],escape(lesson.title)+' · '+(lesson.items.length*6)+' seconds',link('Watch lesson','videos/'+lesson.id,'subtle'),world[3]);}).join('')+'</div>'+gameGrid();
@@ -524,7 +525,7 @@ function routeChange(){
  if(route!=='arcade'||gameRun?.routeKey!==args.join('/'))gameRun=null;
  const request=++accountRequest;
  if(state.role==='parent'&&['parent','home'].includes(route))api('parent/children').then(children=>{if(request===accountRequest&&state.role==='parent'&&['parent','home'].includes(route)){parentChildren=children;render();}}).catch(e=>notify(e.message));
- if(['settings','classroom'].includes(route)&&state.role==='student'&&!state.guest&&!preview)api('assignments').then(list=>{assignments=list;if(request===accountRequest&&!document.activeElement?.closest('form'))render();}).catch(()=>{});
+ if(['settings','classroom'].includes(route)&&state.role==='student'&&!state.guest)api('assignments').then(list=>{if(request===accountRequest){assignments=list;if(!document.activeElement?.closest('form'))render();}}).catch(e=>notify(e.message));
  render();
  if(route==='videos'&&args[0]==='games'){
   const heading=document.getElementById('arcade-heading');

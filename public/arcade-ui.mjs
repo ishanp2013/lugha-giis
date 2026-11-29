@@ -6,56 +6,131 @@ const logicalWidth=width*tile,logicalHeight=height*tile;
 const keyboard={ArrowUp:'n',ArrowDown:'s',ArrowLeft:'w',ArrowRight:'e',w:'n',a:'w',s:'s',d:'e',' ':'x'};
 const center=point=>point.map(n=>n*tile+tile/2);
 
+const themes={
+ maze:['#1e3442','#101c25','#698892'],
+ dash:['#917453','#533c2a','#eac286'],
+ invaders:['#162b52','#100f29','#859cef'],
+ snake:['#3d5d44','#1d322a','#99bb79'],
+ blocks:['#374959','#202b36','#80a3b5'],
+ cross:['#526049','#363e39','#b7bf8c'],
+ ninja:['#5b4549','#262337','#db9e86'],
+ launch:['#4f5876','#282e42','#a3b4dc'],
+ quest:['#5e704c','#263c32','#abc376'],
+ race:['#4f5761','#252b34','#d1dbda']
+};
+function gradient(ctx,x,y,x2,y2,from,to){
+ const result=ctx.createLinearGradient(x,y,x2,y2);
+ result.addColorStop(0,from);result.addColorStop(1,to);
+ return result;
+}
+function slab(ctx,x,y,w,h,r,fill){
+ ctx.fillStyle=fill;
+ ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill();
+}
+function glow(ctx,x,y,r,inner,outer){
+ const light=ctx.createRadialGradient(x-r*.24,y-r*.33,1,x,y,r);
+ light.addColorStop(0,inner);light.addColorStop(1,outer);
+ ctx.fillStyle=light;
+ ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
+}
+function shadow(ctx,x,y,w){
+ ctx.fillStyle='#060c1570';
+ ctx.beginPath();ctx.ellipse(x,y+8,w,w*.35,0,0,Math.PI*2);ctx.fill();
+}
+function scenery(board,ctx,soft){
+ const [near,far,accent]=soft?['#cee1ec','#a7c4d6','#ecf9ff']:themes[board.game]||themes.maze;
+ ctx.fillStyle=gradient(ctx,0,0,logicalWidth,logicalHeight,near,far);
+ ctx.fillRect(0,0,logicalWidth,logicalHeight);
+ if(board.game==='race'||board.game==='cross'||board.game==='dash'){
+  const vertical=board.game!=='cross';
+  ctx.fillStyle=soft?'#8fa9bb':'#2d343b';
+  if(vertical)ctx.fillRect(57,0,logicalWidth-114,logicalHeight);
+  else ctx.fillRect(0,54,logicalWidth,logicalHeight-108);
+  ctx.strokeStyle=soft?'#ddebf1':'#e3dbc6';
+  ctx.lineWidth=2;
+  ctx.setLineDash([11,13]);
+  ctx.beginPath();
+  for(const lane of [1,2]){
+   const x=57+(logicalWidth-114)*lane/3,y=54+(logicalHeight-108)*lane/3;
+   if(vertical){ctx.moveTo(x,0);ctx.lineTo(x,logicalHeight);}
+   else{ctx.moveTo(0,y);ctx.lineTo(logicalWidth,y);}
+  }
+  ctx.stroke();ctx.setLineDash([]);
+ }
+ ctx.globalAlpha=soft?.075:.14;
+ ctx.fillStyle=accent;
+ for(let i=0;i<250;i++){
+  const x=(i*139+board.seed*11)%logicalWidth,y=(i*71+Math.floor(i/9)*5)%logicalHeight;
+  ctx.fillRect(x,y,1+i%4,1+i%2);
+ }
+ ctx.globalAlpha=1;
+ board.map.forEach((row,y)=>[...row].forEach((cell,x)=>{
+  const left=x*tile,top=y*tile;
+  if(cell==='#'){
+   slab(ctx,left+1,top+5,tile-2,tile-6,5,soft?'#657f93':'#101a21');
+   slab(ctx,left+2,top+2,tile-4,tile-9,4,gradient(ctx,left,top,left+tile,top+tile,soft?'#e0eef4':'#80939c',soft?'#9eb9cb':'#3b505d'));
+   ctx.strokeStyle=soft?'#7898ad66':'#243743aa';
+   ctx.lineWidth=1;ctx.beginPath();
+   ctx.moveTo(left+4,top+17);ctx.lineTo(left+tile-4,top+17);
+   ctx.moveTo(left+tile/2,top+3);ctx.lineTo(left+tile/2,top+17);
+   ctx.moveTo(left+tile*.32,top+18);ctx.lineTo(left+tile*.32,top+tile-9);ctx.stroke();
+  }else if(board.game==='maze'&&!board.dots.has(y*width+x)){
+   glow(ctx,left+tile/2,top+tile/2,2,soft?'#2c637d':'#ffe4a0',soft?'#2c637d':'#b18a4e');
+  }
+ }));
+}
+function vehicle(ctx,x,y,paint){
+ shadow(ctx,x,y,12);
+ for(const side of [-1,1])for(const end of [-1,1])slab(ctx,x+side*8-2,y+end*8-3,5,7,2,'#141a23');
+ slab(ctx,x-8,y-15,16,30,5,gradient(ctx,x-8,y,x+8,y,'#d9ebf6',paint));
+ slab(ctx,x-5,y-7,10,10,3,'#182d45');
+ slab(ctx,x-5,y-13,3,3,1,'#fff3b8');
+ slab(ctx,x+2,y-13,3,3,1,'#fff3b8');
+}
 function stage(board,canvas,soft){
  const ctx=canvas.getContext('2d');
- const dot=(point,r,colour)=>{
-  ctx.fillStyle=colour;
-  ctx.beginPath();ctx.arc(...center(point),r,0,Math.PI*2);ctx.fill();
- };
- const background=ctx.createLinearGradient(0,0,logicalWidth,logicalHeight);
- background.addColorStop(0,soft?'#e3f0fb':'#071e36');
- background.addColorStop(1,soft?'#c9e0f2':board.game==='dash'||board.game==='quest'?'#563c44':'#123f68');
- ctx.fillStyle=background;ctx.fillRect(0,0,logicalWidth,logicalHeight);
- board.map.forEach((row,y)=>[...row].forEach((cell,x)=>{
-  if(cell==='#'){
-   ctx.fillStyle=soft?'#8db7db':'#005baa';
-   ctx.fillRect(x*tile+3,y*tile+3,tile-6,tile-6);
-  }else if(!board.dots.has(y*width+x))dot([x,y],2,soft?'#47708f':'#91caff');
- }));
+ scenery(board,ctx,soft);
  if(board.game==='maze'){
-  if(!board.orbUsed)dot(board.orb,8,'#00bff2');
-  if(!board.assist)dot(board.enemy,12,'#f7941d');
+  if(!board.orbUsed)glow(ctx,...center(board.orb),8,'#f0ffff','#0285ac');
+  if(!board.assist){const [x,y]=center(board.enemy);shadow(ctx,x,y,13);glow(ctx,x,y,12,'#ffc875','#8c3426');slab(ctx,x-6,y-2,12,4,2,'#4e1f18');}
  }
- drawObstacles(board,ctx,dot);
+ if(board.game!=='maze'&&!board.assist)for(const point of board.hazards||[]){
+  const [x,y]=center(point);
+  if(board.game==='cross'||board.game==='race')vehicle(ctx,x,y,'#ae5b35');
+  else{shadow(ctx,x,y,11);slab(ctx,x-9,y-8,18,16,3,gradient(ctx,x-9,y-8,x+9,y+8,'#eab673','#66432c'));slab(ctx,x-7,y-2,14,3,1,'#ffe293');}
+ }
+ if(board.projectile)glow(ctx,...center(board.projectile),5,'#ecffff','#0087c7');
+ if(board.rival)vehicle(ctx,...center(board.rival),'#e15244');
  board.targets.forEach((point,i)=>{
-  dot(point,16,soft?'#c5dea2':'#a4ce39');
-  ctx.font='700 19px system-ui, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#09294b';
-  const [x,y]=center(point);ctx.fillText(ident[i],x,y+1);
+  const [x,y]=center(point);
+  shadow(ctx,x,y,17);
+  glow(ctx,x,y,17,'#fff3cf','#9b7037');
+  glow(ctx,x,y,13,soft?'#fff8e8':'#ffe9b5','#d3a85c');
+  ctx.font='800 17px system-ui, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#2f2622';
+  ctx.fillText(ident[i],x,y+1);
  });
- if(board.shield)dot(board.player,17,'#00bff2');
- for(const part of board.trail)dot(part,8,'#00a0c7');
+ if(board.shield)glow(ctx,...center(board.player),18,'#91efff','#0c92b9');
+ for(const part of board.trail)glow(ctx,...center(part),8,'#a9df94','#267053');
+ const [x,y]=center(board.player);
  if(board.game==='launch'){
-  ctx.strokeStyle='#00bff2';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(...center(board.player));ctx.lineTo(...center([board.angle/3,3]));ctx.stroke();
+  ctx.strokeStyle='#d2ecff';ctx.lineWidth=2;ctx.setLineDash([3,5]);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(...center([board.angle/3,3]));ctx.stroke();ctx.setLineDash([]);
  }
- if(board.game==='blocks'){
-  const [x,y]=center(board.player),wide=board.rotated?9:26,tall=board.rotated?26:9;
-  ctx.fillStyle='#00bff2';ctx.fillRect(x-wide/2,y-tall/2,wide,tall);
+ if(board.game==='race'||board.game==='cross')vehicle(ctx,x,y,'#2e8bd0');
+ else if(board.game==='blocks'){
+  const w=board.rotated?12:29,h=board.rotated?29:12;
+  shadow(ctx,x,y,13);
+  slab(ctx,x-w/2,y-h/2,w,h,3,gradient(ctx,x,y-h/2,x,y+h/2,'#adf4ff','#216e9d'));
+ }else if(board.game==='invaders'||board.game==='launch'){
+  shadow(ctx,x,y,13);
+  ctx.fillStyle=gradient(ctx,x-12,y,x+12,y,'#d3edf9','#4a80af');
+  ctx.beginPath();ctx.moveTo(x,y-16);ctx.lineTo(x+13,y+9);ctx.lineTo(x+4,y+6);ctx.lineTo(x-4,y+6);ctx.lineTo(x-13,y+9);ctx.closePath();ctx.fill();
+  glow(ctx,x,y-2,4,'#deffff','#166da3');
  }else{
-  const [x,y]=center(board.player);
-  dot(board.player,13,'#e8f8ff');
-  ctx.fillStyle='#005baa';
-  if(board.game==='invaders'||board.game==='launch'){
-   ctx.beginPath();ctx.moveTo(x,y-10);ctx.lineTo(x+9,y+7);ctx.lineTo(x-9,y+7);ctx.closePath();ctx.fill();
-  }else{
-   ctx.beginPath();ctx.roundRect(x-8,y-8,16,16,5);ctx.fill();
-   ctx.fillStyle='#9de8ff';ctx.fillRect(x-3,y-4,6,4);
-  }
+  shadow(ctx,x,y,13);
+  glow(ctx,x,y+3,11,board.game==='snake'?'#bfe7a4':'#82d3ff',board.game==='snake'?'#216f50':'#0d426c');
+  glow(ctx,x,y-6,8,'#fff3ce','#b58142');
+  slab(ctx,x-5,y-7,10,4,2,'#254858');
  }
-}
-function drawObstacles(board,ctx,dot){
- if(board.game!=='maze'&&!board.assist)for(const point of board.hazards||[])dot(point,9,'#f7941d');
- if(board.projectile)dot(board.projectile,5,'#00bff2');
- if(board.rival)dot(board.rival,10,'#ed1c24');
 }
 export function mountArcade(root,{gameRun,profile,api,onFinish,notify}){
  const canvas=root.querySelector('#arcade-canvas');

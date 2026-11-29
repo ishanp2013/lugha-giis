@@ -23,7 +23,19 @@ export function createPreview(demo,role='student'){
   request(path,body){
    if(demo&&role==='parent'&&path==='parent/children'){
     const child=demo.student.state;
-    return [{id:'demo-student',name:child.profile.name,grade:'Fictional learner',lessons:child.completed.length,videos:0,xp:child.xp,total:lessons.length,games:child.arcadeBests,recent:child.activity,assignments:[],recommendation:'Try an Arcade round as the demo student to see the result here.'}];
+    return [{id:'demo-student',name:child.profile.name,grade:'Fictional learner',lessons:child.completed.length,videos:0,xp:child.xp,total:lessons.length,games:child.arcadeBests,recent:child.activity,assignments:demo.student.request('assignments'),recommendation:'Try an Arcade round as the demo student to see the result here.'}];
+   }
+   if(demo&&role==='student'&&path==='join'){
+    const code=String(body?.code??'').trim().toUpperCase();
+    if(!demo.rooms.some(room=>room.id===code))throw Error('Demo class code not found. Check the code or try ARABIC26.');
+    demo.members.add(code);
+    return {joined:true};
+   }
+   if(demo&&role==='student'&&path==='assignments'){
+    return demo.assignments.filter(item=>demo.members.has(item.room)).map(item=>({
+     ...item,name:demo.rooms.find(room=>room.id===item.room).name,
+     completed:current.arcadeBests.some(best=>item.lesson==='arcade/'+best.game)
+    }));
    }
    if(demo&&role==='teacher'){
     if(path==='courses'){
@@ -45,11 +57,15 @@ export function createPreview(demo,role='student'){
     if(path.startsWith('classroom/')){
      const room=demo.rooms.find(item=>item.id===body?.room);
      if(!room)throw Error('Choose a demo classroom.');
-     if(path==='classroom/report'||path==='classroom/learning')return [];
-     if(path==='classroom/assignments')return demo.assignments.filter(item=>item.room===room.id);
+     const student=demo.student.state, joined=demo.members.has(room.id);
+     if(path==='classroom/report')return joined?[{alias:student.profile.name,xp:student.xp,lessons:student.completed.length}]:[];
+     if(path==='classroom/learning')return joined?[{name:student.profile.name,lessons:student.completed.length,games:student.arcadeBests.length,latest:student.activity[0]?.at,accommodations:[]}]:[];
+     if(path==='classroom/assignments')return demo.assignments.filter(item=>item.room===room.id).map(item=>({
+      ...item,assigned:Number(joined),completed:Number(joined&&student.arcadeBests.some(best=>item.lesson==='arcade/'+best.game))
+     }));
      if(path==='classroom/assign'){
       const title=body.title?.trim()||'Activity assignment';
-      demo.assignments.push({room:room.id,title,lesson:body.lesson,assigned:0,completed:0});
+      demo.assignments.push({id:crypto.randomUUID(),room:room.id,title,lesson:body.lesson});
       return {saved:true};
      }
      if(path==='classroom/visibility'){room.visible=Number(Boolean(body.visible));return {saved:true};}
