@@ -53,6 +53,12 @@ test('learning, account persistence and access control',async t=>{
  const supported=await demoStudent('arcade/start',{game:'maze',lesson:'l0',assist:false});
  assert.equal(supported.config.assist,true);
  await demoTeacher('login',{email:'teacher@lugha.example',password,role:'teacher'});
+ const courseInput={title:'Everyday Arabic',description:'Start with greetings.',level:'Beginner',lesson:'l0'};
+ await demoStudent('courses',courseInput,403);
+ await demoParent('courses',undefined,403);
+ await demoTeacher('courses',{...courseInput,lesson:'missing'},400);
+ const course=await demoTeacher('courses',courseInput);
+ assert.equal((await demoTeacher('courses'))[0].id,course.id);
  assert.equal((await demoTeacher('classrooms'))[0].id,'DEMOCLASS');
  await demoTeacher('classroom/assign',{room:'DEMOCLASS',lesson:'videos/l0',title:'Narrated slides'});
  assert.equal((await demoTeacher('classroom/assignments',{room:'DEMOCLASS'}))[0].assigned,2);

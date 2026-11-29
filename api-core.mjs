@@ -279,6 +279,10 @@ export async function api(req,res,path){
   if(path==='/api/content')return curriculum();
   if(!user)fail(401,'Sign in to continue.');
   if(path==='/api/classrooms'&&user.role==='teacher')return query('SELECT id,name,visible FROM classrooms WHERE teacher=?',user.id);
+  if(path==='/api/courses'){
+   if(user.role!=='teacher')fail(403,'Teacher permissions required.');
+   return query('SELECT id,title,description,level,lesson FROM teacher_courses WHERE teacher=? ORDER BY created_at DESC,id',user.id);
+  }
    if(path==='/api/classroom-rankings')return query(`
    SELECT c.name, c.id AS room, substr(m.uid,1,8) AS alias, COALESCE(SUM(a.xp),0) AS xp
    FROM classrooms c JOIN members viewer ON viewer.room=c.id AND viewer.uid=?
@@ -476,6 +480,14 @@ export async function api(req,res,path){
   if(!room||user.role!=='student'||!user.email)fail(400,'Use a student account and a valid classroom code.');
   await run('INSERT OR IGNORE INTO members VALUES(?,?)',room.id,user.id);
   return {joined:true};
+ }
+ if(path==='/api/courses'){
+  if(user.role!=='teacher')fail(403,'Teacher permissions required.');
+  const title=text(body.title,100),description=text(body.description,600),level=text(body.level,20),lesson=text(body.lesson,60)||null;
+  if(!title||!['Beginner','Intermediate','Advanced'].includes(level)||(lesson&&!(await one('SELECT id FROM content WHERE id=?',lesson))))fail(400,'Enter a course title, level and valid starter lesson.');
+  const course={id:id(),title,description,level,lesson};
+  await run('INSERT INTO teacher_courses VALUES(?,?,?,?,?,?,?)',course.id,user.id,title,description,level,lesson,new Date().toISOString());
+  return course;
  }
  if(path.startsWith('/api/classroom')){
   if(user.role!=='teacher')fail(403,'Teacher permissions required.');

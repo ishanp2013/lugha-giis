@@ -21,6 +21,11 @@ export const schoolSchema=`
   completed_at TEXT, score INTEGER, accuracy INTEGER
  );
  CREATE INDEX IF NOT EXISTS idx_classroom_arcade_assignment ON classroom_arcade_runs(assignment);
+ CREATE TABLE IF NOT EXISTS teacher_courses(
+  id TEXT PRIMARY KEY, teacher TEXT NOT NULL REFERENCES users(id), title TEXT NOT NULL,
+  description TEXT NOT NULL, level TEXT NOT NULL, lesson TEXT REFERENCES content(id), created_at TEXT NOT NULL
+ );
+ CREATE INDEX IF NOT EXISTS idx_teacher_courses_owner ON teacher_courses(teacher,created_at);
 `;
 
 export async function studentAssignments(uid){

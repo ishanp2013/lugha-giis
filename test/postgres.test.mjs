@@ -14,6 +14,9 @@ test('PostgreSQL migration is repeatable, isolates learner data and supports app
   const classroomMigration=await readFile(new URL('../supabase/migrations/202611290001_classroom_arcade.sql',import.meta.url),'utf8');
   await db.exec(classroomMigration);
   await db.exec(classroomMigration);
+  const courseMigration=await readFile(new URL('../supabase/migrations/202611290002_teacher_courses.sql',import.meta.url),'utf8');
+  await db.exec(courseMigration);
+  await db.exec(courseMigration);
   await db.exec('SET search_path TO lugha, pg_catalog;');
   await db.query(postgresSql('INSERT OR IGNORE INTO content VALUES(?,?)'),['l0','{}']);
   await db.query(postgresSql('INSERT OR IGNORE INTO content VALUES(?,?)'),['l0','{"different":true}']);
@@ -31,5 +34,6 @@ test('PostgreSQL migration is repeatable, isolates learner data and supports app
   await db.exec('SET ROLE authenticated;');
   await assert.rejects(db.query('SELECT * FROM lugha.users'),/permission denied/);
   await assert.rejects(db.query('SELECT * FROM lugha.classroom_arcade'),/permission denied/);
+  await assert.rejects(db.query('SELECT * FROM lugha.teacher_courses'),/permission denied/);
  }finally{await db.close();}
 });

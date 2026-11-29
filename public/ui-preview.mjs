@@ -14,7 +14,7 @@ export function createPreview(demo,role='student'){
  const current=structuredClone(previewState);
  if(demo){
   Object.assign(current,{demo:true,guest:false,role});
-  current.profile.name='Demo '+role[0].toUpperCase()+role.slice(1);
+  current.profile.name=role==='student'?'Aarav Sudhir':'Demo '+role[0].toUpperCase()+role.slice(1);
  }
  let run;
  return {
@@ -26,6 +26,14 @@ export function createPreview(demo,role='student'){
     return [{id:'demo-student',name:child.profile.name,grade:'Fictional learner',lessons:child.completed.length,videos:0,xp:child.xp,total:lessons.length,games:child.arcadeBests,recent:child.activity,assignments:[],recommendation:'Try an Arcade round as the demo student to see the result here.'}];
    }
    if(demo&&role==='teacher'){
+    if(path==='courses'){
+     if(!body)return demo.courses;
+     const title=body.title?.trim();
+     if(!title)throw Error('Enter a course title.');
+     const course={id:crypto.randomUUID(),title,description:body.description.trim(),level:body.level,lesson:body.lesson||null};
+     demo.courses.unshift(course);
+     return course;
+    }
     if(path==='classrooms')return demo.rooms;
     if(path==='classroom/create'){
      const name=body.name?.trim().slice(0,60);
