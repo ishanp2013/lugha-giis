@@ -13,7 +13,28 @@ export const schoolSchema=`
   run_id TEXT PRIMARY KEY REFERENCES arcade_runs(id),uid TEXT NOT NULL REFERENCES users(id),
   lesson TEXT NOT NULL,score INTEGER,accuracy INTEGER,completed_at TEXT
  );
+ CREATE TABLE IF NOT EXISTS classroom_arcade(
+  assignment TEXT PRIMARY KEY REFERENCES assignments(id), questions TEXT NOT NULL
+ );
+ CREATE TABLE IF NOT EXISTS classroom_arcade_runs(
+  run_id TEXT PRIMARY KEY REFERENCES arcade_runs(id), assignment TEXT NOT NULL REFERENCES classroom_arcade(assignment),
+  completed_at TEXT, score INTEGER, accuracy INTEGER
+ );
+ CREATE INDEX IF NOT EXISTS idx_classroom_arcade_assignment ON classroom_arcade_runs(assignment);
 `;
+
+export async function studentAssignments(uid){
+ return query(`SELECT a.id,a.lesson,a.title,c.name,
+  CASE WHEN ca.assignment IS NOT NULL THEN 1 ELSE 0 END AS custom,
+  CASE WHEN EXISTS(SELECT 1 FROM classroom_arcade_runs car JOIN arcade_runs r ON r.id=car.run_id
+   WHERE car.assignment=a.id AND r.uid=m.uid AND car.completed_at IS NOT NULL) THEN 1
+   WHEN ca.assignment IS NULL AND EXISTS(SELECT 1 FROM activity e WHERE e.uid=m.uid AND (
+    (a.lesson LIKE 'arcade/%' AND e.kind='arcade' AND e.target=substr(a.lesson,8)) OR
+    (a.lesson LIKE 'videos/%' AND e.kind='video' AND e.target=substr(a.lesson,8)) OR
+    (e.kind='lesson' AND e.target=a.lesson))) THEN 1 ELSE 0 END AS completed
+  FROM assignments a JOIN classrooms c ON c.id=a.room JOIN members m ON m.room=a.room
+  LEFT JOIN classroom_arcade ca ON ca.assignment=a.id WHERE m.uid=? ORDER BY c.name,a.title,a.id`,uid);
+}
 
 const levels=['Complete Beginner','Beginner','Intermediate','Advanced'];
 export async function effectiveProfile(user){
@@ -44,7 +65,8 @@ export async function linkedChildren(parent){
   const needsPractice=await one('SELECT COUNT(*) AS count FROM mastery WHERE uid=? AND misses>hits',child.id);
   const recent=await query("SELECT kind,target,at FROM activity WHERE uid=? AND kind IN ('lesson','video','arcade','writing','boss') ORDER BY at DESC LIMIT 6",child.id);
   const total=(await one('SELECT COUNT(*) AS count FROM content')).count;
-  return {id:child.id,name:display.name,grade:child.grade,...counts,total,games,recent,recommendation:needsPractice.count?'Review difficult words and try another practice round.':'Continue with the next lesson and its Arcade challenge.'};
+  const assignments=await studentAssignments(child.id);
+  return {id:child.id,name:display.name,grade:child.grade,...counts,total,games,recent,assignments,recommendation:needsPractice.count?'Review difficult words and try another practice round.':'Continue with the next lesson and its Arcade challenge.'};
  }));
 }
 export async function classLearning(room){

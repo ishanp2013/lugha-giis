@@ -2,7 +2,7 @@ import {adminOverview,manageSchool} from './school-admin.mjs';
 import {postgresEnabled} from './postgres.mjs';
 import {supabaseAuth,demoAllowed} from './supabase-auth.mjs';
 import { tutorTopics } from './public/tutor-topics.mjs';
-import { effectiveProfile, linkedChildren, classLearning, schoolSchema, seedSchoolDemo } from './school.mjs';
+import { effectiveProfile, linkedChildren, classLearning, schoolSchema, seedSchoolDemo, studentAssignments } from './school.mjs';
 import { cabinets } from './public/arcade-engine.mjs';
 import { arcadeSchema, arcadeService } from './arcade-service.mjs';
 import { query, one, run, batch, transact } from './database.mjs';
@@ -288,7 +288,7 @@ export async function api(req,res,path){
    GROUP BY c.id,m.uid ORDER BY c.name,xp DESC
   `,user.id);
   if(path==='/api/parent/children'){if(user.role!=='parent')fail(403,'Parent access required.');return linkedChildren(user.id);}
-  if(path==='/api/assignments')return query('SELECT assignments.*,classrooms.name FROM assignments JOIN classrooms ON classrooms.id=assignments.room JOIN members ON members.room=classrooms.id WHERE members.uid=?',user.id);
+  if(path==='/api/assignments')return user.role==='student'?studentAssignments(user.id):[];
   if(path==='/api/admin/school'){if(user.role!=='admin')fail(403,'Administrator access required.');if(!postgresEnabled())return null;return adminOverview(user);}
   if(path==='/api/admin'&&user.role==='admin')return postgresEnabled()?query('SELECT email,role FROM users WHERE email IS NOT NULL AND demo=?',!!user.demo):query('SELECT email,role FROM users WHERE email IS NOT NULL');
   fail(404,'Page unavailable.');
@@ -395,6 +395,18 @@ export async function api(req,res,path){
  if(path==='/api/arcade/start'){
   await limit('arcade-start:'+user.id,35,60000);
   const profile=await effectiveProfile(user);
+  if(body.assignment!==undefined){
+   if(user.role!=='student'||typeof body.assignment!=='string')fail(403,'Use a student account to open classroom assignments.');
+   return transact(async()=>{
+    const assignment=await one(`SELECT a.id,a.lesson,q.questions FROM assignments a
+     JOIN classroom_arcade q ON q.assignment=a.id JOIN members m ON m.room=a.room
+     WHERE a.id=? AND m.uid=?`,body.assignment,user.id);
+    if(!assignment||assignment.lesson!=='arcade/'+body.game)fail(404,'This assignment is unavailable.');
+    const result=await arcade.start(user,{game:body.game,difficulty:body.difficulty,assist:profile.schoolAssist||body.assist===true,assignedQuestions:JSON.parse(assignment.questions)});
+    await run('INSERT INTO classroom_arcade_runs(run_id,assignment) VALUES(?,?)',result.id,assignment.id);
+    return result;
+   });
+  }
   if(body.lesson!==undefined){
    const lesson=(await curriculum()).find(x=>x.id===body.lesson);
    if(!lesson||!(await openWorld(user.id,lesson.world)))fail(403,'This lesson is locked.');
@@ -475,6 +487,28 @@ export async function api(req,res,path){
    return {code};
   }
   const room=await teacherRoom(user.id,text(body.room,20));
+  if(path==='/api/classroom/arcade'){
+   const title=text(body.title,80), game=text(body.game,24);
+   if(!title||!Object.hasOwn(cabinets,game)||typeof body.questions!=='string')fail(400,'Enter a title, game and questions.');
+   const rows=body.questions.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+   if(rows.length<1||rows.length>16)fail(400,'Enter between 1 and 16 questions.');
+   const questions=rows.map(line=>{
+    const [prompt,answer,...alternatives]=line.split('|').map(value=>text(value,100));
+    const options=[answer,...alternatives];
+    if(!prompt||options.length<3||options.length>(game==='dash'?3:4)||options.some(value=>!value)||new Set(options).size!==options.length)fail(400,game==='dash'?'Desert Dash needs a prompt, a correct answer and exactly two different alternatives.':'Each row needs a prompt, a correct answer and two or three different alternatives.');
+    for(let index=options.length-1;index>0;index--){
+     const other=randomInt(index+1);
+     [options[index],options[other]]=[options[other],options[index]];
+    }
+    return {prompt,answer,options,item:answer};
+   });
+   return transact(async()=>{
+    const assignment=id();
+    await run('INSERT INTO assignments VALUES(?,?,?,?)',assignment,room.id,'arcade/'+game,title);
+    await run('INSERT INTO classroom_arcade VALUES(?,?)',assignment,JSON.stringify(questions));
+    return {saved:true,id:assignment};
+   });
+  }
   if(path==='/api/classroom/assign'){
    if(typeof body.lesson!=='string'||!((await curriculum()).some(x=>x.id===body.lesson)||body.lesson.startsWith('videos/')&&(await curriculum()).some(x=>x.id===body.lesson.slice(7))||body.lesson.startsWith('arcade/')&&Object.hasOwn(cabinets,body.lesson.slice(7))))fail(400,'Choose a lesson or arcade mission.');
    await run('INSERT INTO assignments VALUES(?,?,?,?)',id(),room.id,body.lesson,text(body.title,80)||'Lesson assignment');
@@ -484,12 +518,15 @@ export async function api(req,res,path){
   if(path==='/api/classroom/assignments'){
    return query(`
     SELECT a.id,a.title,a.lesson,COUNT(m.uid) AS assigned,COUNT(CASE WHEN EXISTS(
+      SELECT 1 FROM classroom_arcade_runs car JOIN arcade_runs r ON r.id=car.run_id
+      WHERE car.assignment=a.id AND r.uid=m.uid AND car.completed_at IS NOT NULL
+    ) OR (NOT EXISTS(SELECT 1 FROM classroom_arcade ca WHERE ca.assignment=a.id) AND EXISTS(
       SELECT 1 FROM activity e WHERE e.uid=m.uid AND (
        (a.lesson LIKE 'arcade/%' AND e.kind='arcade' AND e.target=substr(a.lesson,8)) OR
        (a.lesson LIKE 'videos/%' AND e.kind='video' AND e.target=substr(a.lesson,8)) OR
        (e.kind='lesson' AND e.target=a.lesson)
       )
-    ) THEN 1 END) AS completed
+    )) THEN 1 END) AS completed
     FROM assignments a LEFT JOIN members m ON a.room=m.room WHERE a.room=? GROUP BY a.id
    `,room.id);
   }
