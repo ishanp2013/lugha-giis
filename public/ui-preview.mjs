@@ -16,7 +16,7 @@ export function createPreview(demo,role='student'){
   Object.assign(current,{demo:true,guest:false,role});
   current.profile.name=role==='student'?'Aarav Sudhir':'Demo '+role[0].toUpperCase()+role.slice(1);
  }
- let run;
+ let run,listening;
  return {
   state:current,
   lessons,
@@ -76,6 +76,27 @@ export function createPreview(demo,role='student'){
    if(path==='study'){
     current.study=[{lesson:body.lesson,at:new Date().toISOString()},...current.study.filter(x=>x.lesson!==body.lesson)];
     return current;
+   }
+   if(path==='attempt'&&body.kind==='game'&&String(body.target)==='4'){
+    const pool=lessons.flatMap(lesson=>lesson.items).filter(item=>body.difficulty==='Challenge'?item.ar.includes(' '):item.ar.length>3&&!item.ar.includes(' '));
+    const count=body.difficulty==='Gentle'?3:4;
+    const questions=mix(pool).slice(0,5).map(item=>({
+     type:'choice',prompt:body.visual?item.ar:'Listen and choose the matching meaning',
+     ...(body.visual?{ar:true}:{audio:item.ar}),answer:item.en,
+     options:mix([item.en,...mix([...new Set(pool.map(word=>word.en))].filter(value=>value!==item.en)).slice(0,count-1)])
+    }));
+    listening={id:crypto.randomUUID(),questions,position:0,misses:0};
+    return {id:listening.id,total:questions.length,position:0,next:publicQuestion(questions[0])};
+   }
+   if(path==='answer'&&listening?.id===body.id&&listening.position===body.position){
+    const round=listening,question=round.questions[round.position];
+    if(body.answer!==question.answer){round.misses++;return {correct:false};}
+    round.position++;
+    if(round.position<round.questions.length)return {correct:true,position:round.position,next:publicQuestion(round.questions[round.position])};
+    listening=null;
+    const score=Math.round(100*round.questions.length/(round.questions.length+round.misses));
+    current.activity=[{kind:'game',target:'4',at:new Date().toISOString(),score,xp:0,gems:0},...current.activity].slice(0,30);
+    return {correct:true,finished:true,score,earned:false,state:current};
    }
    if(path==='arcade/start'){
     if(!Object.hasOwn(cabinets,body.game))throw Error('Choose an available game.');

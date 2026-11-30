@@ -4,6 +4,10 @@ const phrases=[
  {x:1120,y:265,ar:'شُكْرًا',en:'Thank you'},
  {x:1940,y:273,ar:'إِلَى اللِّقَاءِ',en:'See you later'}
 ];
+const guides=[
+ {x:85,ar:'مَرْحَبًا! اِجْمَعْ عِبَارَاتِ التَّحِيَّةِ الثَّلَاثَ.',en:'Hello! Collect the three greetings.'},
+ {x:1030,ar:'أَحْسَنْتَ! تَابِعْ نَحْوَ الْبَوَّابَةِ.',en:'Well done! Continue toward the gate.'}
+];
 const terrain=[[0,340,490],[566,327,289],[945,340,470],[1502,319,330],[1914,334,666]];
 const platforms=[[323,257,90],[476,283,102],[830,260,130],[1338,253,140],[1800,264,140],[2130,246,130]];
 const coins=[[158,302],[344,230],[388,230],[683,300],[867,226],[1014,304],[1370,221],[1620,283],[1842,233],[2040,300],[2180,214],[2390,295]];
@@ -13,7 +17,7 @@ export function mountGardens(root,{profile,speak}){
  const canvas=root.querySelector('#garden-canvas'),ctx=canvas.getContext('2d');
  const status=root.querySelector('#garden-status'),counter=root.querySelector('#garden-counter');
  const sign=root.querySelector('#garden-phrase'),translation=root.querySelector('#garden-translation');
- const end=root.querySelector('#garden-finish'),audio=root.querySelector('#garden-audio');
+ const end=root.querySelector('#garden-finish'),audio=root.querySelector('#garden-audio'),slow=root.querySelector('#garden-audio-slow');
  const assist=profile.mode!=='Normal'||profile.schoolAssist===true;
  const reduced=profile.motion||matchMedia('(prefers-reduced-motion: reduce)').matches;
  const controller=new AbortController(),{signal}=controller;
@@ -64,9 +68,10 @@ export function mountGardens(root,{profile,speak}){
    if(!gold.has(index)&&Math.abs(player.x-x)<16&&Math.abs(player.y-16-y)<22){gold.add(index);changed=true;}
   }
   if(changed)refreshCounter();
-  const nearby=phrases.find(phrase=>Math.abs(player.x-phrase.x)<95);
+  const nearby=phrases.find(phrase=>Math.abs(player.x-phrase.x)<95)||guides.find(guide=>Math.abs(player.x-guide.x)<90);
   if(nearby!==nearest){
-   nearest=nearby;sign.textContent=nearby?.ar||'';translation.textContent=nearby?.en||'';audio.disabled=!nearby;
+   nearest=nearby;sign.textContent=nearby?.ar||'';translation.textContent=nearby?.en||'';
+   for(const button of [audio,slow]){button.disabled=!nearby;button.dataset.audioText=nearby?.ar||'';}
   }
   if(player.x>=2440&&found.size===phrases.length){
    finished=true;end.hidden=false;say('Greeting Gardens complete.');held.clear();
@@ -117,6 +122,10 @@ export function mountGardens(root,{profile,speak}){
    const ground=x===1030?340:319;
    fill(x,ground-35,4,35,'#5a4333');fill(x+4,ground-34,20,13,'#e3b66c');
   }
+  for(const guide of guides){
+   oval(guide.x,326,12,13,'#ab663d');oval(guide.x,307,9,10,'#d9a276');
+   oval(guide.x,302,10,6,'#79593f');oval(guide.x,285,5,5,'#fff0b5');
+  }
   fill(2461,245,13,89,'#594b5a');fill(2498,245,13,89,'#594b5a');
   fill(2461,237,50,15,found.size===phrases.length?'#e3b958':'#677483');
   const {x,y}=player;
@@ -159,6 +168,7 @@ export function mountGardens(root,{profile,speak}){
   finished=false;end.hidden=true;refreshCounter();say('Find the three greeting phrases.');canvas.focus({preventScroll:true});
  };
  audio.onclick=()=>{if(nearest)speak(nearest.ar);};
+ slow.onclick=()=>{if(nearest)speak(nearest.ar,'ar',false,true);};
  window.addEventListener('blur',()=>setPaused(true),{signal});
  const observer=new ResizeObserver(size);
  observer.observe(canvas);size();refreshCounter();

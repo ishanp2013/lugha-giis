@@ -17,6 +17,11 @@ test('PostgreSQL migration is repeatable, isolates learner data and supports app
   const courseMigration=await readFile(new URL('../supabase/migrations/202611290002_teacher_courses.sql',import.meta.url),'utf8');
   await db.exec(courseMigration);
   await db.exec(courseMigration);
+  await db.exec('CREATE SCHEMA storage; CREATE TABLE storage.buckets(id text PRIMARY KEY,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);');
+  const pronunciationMigration=await readFile(new URL('../supabase/migrations/202611300001_course_pronunciations.sql',import.meta.url),'utf8');
+  await db.exec(pronunciationMigration);
+  await db.exec(pronunciationMigration);
+  assert.equal((await db.query("SELECT public FROM storage.buckets WHERE id='lugha-pronunciation'")).rows[0].public,false);
   await db.exec('SET search_path TO lugha, pg_catalog;');
   await db.query(postgresSql('INSERT OR IGNORE INTO content VALUES(?,?)'),['l0','{}']);
   await db.query(postgresSql('INSERT OR IGNORE INTO content VALUES(?,?)'),['l0','{"different":true}']);
@@ -35,5 +40,6 @@ test('PostgreSQL migration is repeatable, isolates learner data and supports app
   await assert.rejects(db.query('SELECT * FROM lugha.users'),/permission denied/);
   await assert.rejects(db.query('SELECT * FROM lugha.classroom_arcade'),/permission denied/);
   await assert.rejects(db.query('SELECT * FROM lugha.teacher_courses'),/permission denied/);
+  await assert.rejects(db.query('SELECT * FROM lugha.course_pronunciations'),/permission denied/);
  }finally{await db.close();}
 });

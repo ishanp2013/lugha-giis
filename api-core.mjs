@@ -6,6 +6,7 @@ import { effectiveProfile, linkedChildren, classLearning, schoolSchema, seedScho
 import { cabinets } from './public/arcade-engine.mjs';
 import { arcadeSchema, arcadeService } from './arcade-service.mjs';
 import { query, one, run, batch, transact } from './database.mjs';
+import {getPronunciation,listPronunciations,uploadPronunciation} from './pronunciation-storage.mjs';
 
 import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
 
@@ -85,6 +86,7 @@ function settings(body,current){
  for(const [key,min,max] of [['english',85,145],['arabic',85,175],['spacing',1.3,2.3],['speed',.5,1.25],['videoSpeed',.5,1.5]])if(typeof body[key]==='number')profile[key]=Math.min(max,Math.max(min,body[key]));
  if(text(body.name,32))profile.name=text(body.name,32);
  if(text(body.goal,80))profile.goal=text(body.goal,80);
+ if(typeof body.arabicVoice==='string')profile.arabicVoice=text(body.arabicVoice,240);
  return profile;
 }
 async function award(uid,key,kind,target,xp,gems,score=null){
@@ -199,7 +201,9 @@ async function makeQuestions(kind,target,user,difficulty,visual=false){
   const tokens=item.ar.split(' ');const answer=tokens.at(-1);tokens[tokens.length-1]='✗';
   return {type:'choice',ar:true,prompt:tokens.join(' ')+'  ·  '+item.en,options:shuffle([answer,...shuffle([...new Set(phrases.map(x=>x.ar.split(' ').at(-1)))].filter(x=>x!==answer)).slice(0,size-1)]),answer,explanation:item.ar+' · '+item.en};
  });
- return shuffle(words).slice(0,5).map(x=>question(x,words,index===4&&!visual?'listen':index===4||index===2?'arabic':'meaning',size));
+ const listening=index===4&&difficulty==='Challenge'&&phrases.length>=size?phrases:words;
+ const selection=index===4?listening:words;
+ return shuffle(selection).slice(0,5).map(x=>question(x,selection,index===4&&!visual?'listen':index===4||index===2?'arabic':'meaning',size));
 }
 function expose(q){const {answer,explanation,...display}=q;return display;}
 async function submit(user,body){
@@ -241,13 +245,13 @@ async function submit(user,body){
   return {correct,finished,score,earned,state:await state(user)};
  });
 }
-async function bodyOf(req){
+async function bodyOf(req,maxBytes=65536){
  const pieces=[];
  let length=0;
  for await(const chunk of req){
   const bytes=Buffer.from(chunk);
   length+=bytes.byteLength;
-  if(length>65536)fail(413,'Request is too large.');
+  if(length>maxBytes)fail(413,'Request is too large.');
   pieces.push(bytes);
  }
  try{return JSON.parse(Buffer.concat(pieces).toString('utf8')||'{}')||{};}catch{fail(400,'Invalid JSON.');}
@@ -278,6 +282,8 @@ export async function api(req,res,path){
   if(path==='/api/state')return user?state(user):null;
   if(path==='/api/content')return curriculum();
   if(!user)fail(401,'Sign in to continue.');
+  if(path==='/api/pronunciations')return postgresEnabled()?listPronunciations(user):[];
+  if(path.startsWith('/api/pronunciations/')&&postgresEnabled())return getPronunciation(user,path.slice('/api/pronunciations/'.length),fail);
   if(path==='/api/classrooms'&&user.role==='teacher')return query('SELECT id,name,visible FROM classrooms WHERE teacher=?',user.id);
   if(path==='/api/courses'){
    if(user.role!=='teacher')fail(403,'Teacher permissions required.');
@@ -300,7 +306,14 @@ export async function api(req,res,path){
  if(req.method!=='POST')fail(405,'Method unavailable.');
  if(req.headers['sec-fetch-site']==='cross-site'||req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)fail(403,'Cross-site request blocked.');
  if(!req.headers['content-type']?.startsWith('application/json'))fail(415,'JSON required.');
- const body=await bodyOf(req);
+ const uploading=path==='/api/pronunciations';
+ if(uploading&&(!user?.email||user.role!=='teacher'))fail(403,'Teacher permissions required.');
+ if(uploading)await limit('pronunciation:'+user.id,6,60000);
+ const body=await bodyOf(req,uploading?2050000:65536);
+ if(uploading){
+  if(!postgresEnabled())fail(503,'Connect Supabase to upload teacher recordings.');
+  return uploadPronunciation(user,body,id(),fail);
+ }
  if(path==='/api/guest'){
   if(user)return state(user);
   await limit('guest:'+req.socket.remoteAddress,30,3600000);

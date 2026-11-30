@@ -3,6 +3,7 @@ import { createPreview } from './ui-preview.mjs';
 import { cabinets,difficulty } from './arcade-engine.mjs';
 import { mountArcade } from './arcade-ui.mjs';
 import { mountGardens } from './greeting-gardens.mjs';
+import { createSpeechService } from './arabic-audio.mjs';
 import { mountSmartArabic } from './smart-arabic.mjs';
 import { worlds,games,ranks,cosmetics,alphabetLetters } from './content.mjs';
 const $=selector=>document.querySelector(selector);
@@ -11,17 +12,18 @@ const escape=value=>String(value??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&
 const ar=value=>'<bdi class="ar" dir="rtl" lang="ar">'+escape(value)+'</bdi>';
 const rich=value=>/\p{Script=Arabic}/u.test(value)?ar(value):escape(value);
 const paths={
+ speaker:'M4 10h4l5-4v12l-5-4H4z M16 9a4 4 0 0 1 0 6 M18 6a8 8 0 0 1 0 12',
  home:'M3 10 12 3l9 7v10H3z M9 20v-6h6v6',map:'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15 M15 6v15',game:'M7 8h10c3 0 4 3 5 7s-2 5-4 3l-2-2H8l-2 2c-2 2-5 1-4-3s2-7 5-7z M7 11v4m-2-2h4m7 0h1m2 2h1',chat:'M3 4h18v13H9l-6 4z M8 10h8m-8 3h5',pen:'M4 16 16 4l4 4L8 20H4z M13 7l4 4',video:'M3 5h18v14H3z M10 9l5 3-5 3z',revision:'M4 11a8 8 0 1 1 3 7 M4 5v6h6',chart:'M4 20h16 M6 17v-4m6 4V8m6 9V4',gift:'M3 9h18v4H3z M5 13v8h14v-8 M12 9v12 M12 9C2 9 6 0 12 9c6-9 10 0 0 0z',settings:'M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8 M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2',flame:'M12 22c-6 0-9-5-6-10 1 2 3 2 3 0-1-5 2-7 4-10-1 5 6 7 6 13 0 4-3 7-7 7z',gem:'M3 8l4-4h10l4 4-9 12z M3 8h18m-13 0 4 12 4-12',bolt:'M13 2 4 14h7l-1 8 10-12h-7z',target:'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10 M12 11v2',lock:'M6 10h12v11H6z M8 10V7a4 4 0 0 1 8 0v3',spark:'M12 2l2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z',more:'M5 12h1m5 0h1m5 0h1',play:'m8 5 11 7-11 7z',help:'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M9 9a3 3 0 1 1 4 3l-1 2m0 3h.01'
 };
 const icon=name=>'<span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="'+(paths[name]||paths.spark)+'"/></svg></span>';
-const nav=[['home','Home','home'],['learn','Learn','revision'],['videos','Videos','video'],['arcade-games','Arcade Games','game'],['adventure','Adventure','map'],['tutor','AI Tutor','chat'],['writing','Writing Lab','pen'],['classroom','My Classroom','map'],['progress','My Progress','chart'],['rewards','Rewards','gift'],['settings','Settings','settings'],['revision','Revision','revision'],['about','About','help']];
+const nav=[['home','Home','home'],['learn','Learn','revision'],['videos','Watch & Play Studio','video'],['adventure','Adventure','map'],['tutor','AI Tutor','chat'],['writing','Writing Lab','pen'],['classroom','My Classroom','map'],['progress','My Progress','chart'],['rewards','Rewards','gift'],['settings','Settings','settings'],['revision','Revision','revision'],['about','About','help']];
 const btn=(title,action,cls='')=>'<button type="button" class="btn '+cls+'" data-action="'+escape(action)+'">'+title+'</button>';
 const link=(title,route,cls='')=>'<a class="btn '+cls+'" href="#'+route+'">'+title+'</a>';
 const opts=(values,value)=>values.map(x=>'<option '+(x===value?'selected':'')+'>'+escape(x)+'</option>').join('');
 const intro=(title,desc)=>'<div class="section-intro"><h1>'+title+'</h1><p>'+desc+'</p></div>';
 const progress=(value,label)=>'<div class="progress" role="progressbar" aria-label="'+escape(label)+'" aria-valuenow="'+Math.round(Math.min(100,Math.max(0,value)))+'" aria-valuemin="0" aria-valuemax="100"><i style="width:'+Math.max(0,Math.min(100,value))+'%"></i></div>';
 const card=(symbol,title,desc,control='',color='lavender')=>'<article class="panel card"><div class="tile-icon '+color+'">'+symbol+'</div><h3>'+title+'</h3><p>'+desc+'</p>'+control+'</article>';
-let state,lessons=[],route='home',args=[],round,study,toastTimer,playing,recognition,tracking=0, busy=false;
+let state,lessons=[],route='home',args=[],round,study,toastTimer,recognition,tracking=0,busy=false;
 let parentChildren=[],parentChild='',signInRole='student',accountRequest=0;
 let preview, earcons, gameRun, disposeArcade=()=>{}, branding={logo:false};
 let demoReturn;
@@ -31,6 +33,7 @@ const demoPortals={student:createPreview(demoWorkspace,'student'),parent:createP
 demoWorkspace.student=demoPortals.student;
 let tutor={topic:null,history:[],ai:false},video=null,writing={index:0,dictation:false},filters={},assignments=[];
 let resetSmartArabic=()=>{};
+let recordings=new Map();
 async function api(path,data){
  if(preview)return preview.request(path,data);
  const res=await fetch('/api/'+path,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
@@ -50,7 +53,7 @@ function apply(){
  b.style.setProperty('--spacing',p.mode==='Dyslexia'?Math.max(1.85,p.spacing):p.spacing);
 }
 function chrome(){
- const active=id=>id===[route,...args].join('/');
+ const active=id=>id===[route,...args].join('/')||(id==='videos'&&['videos','arcade','game'].includes(route));
  const links=(list)=>list.map(([id,title,symbol])=>'<a href="#'+id+'" class="nav-link '+(active(id)?'active':'')+'" '+(active(id)?'aria-current="page"':'')+'>'+icon(symbol)+escape(title)+'</a>').join('');
  if(state.role==='parent'||state.role==='teacher'){
   const parent=state.role==='parent', label=parent?'Parent Portal':'Teacher Portal';
@@ -61,7 +64,7 @@ function chrome(){
   return;
  }
  $('#sidebar').innerHTML='<a href="#home" class="brand"><span class="logo" lang="ar">ل</span><span>LUGHA<small>A GIIS Student Innovation</small></span></a><div class="label nav-label">Explore</div><nav aria-label="Explore">'+links(nav.slice(0,6))+'</nav><div class="label nav-label">Your journey</div><nav aria-label="Your journey">'+links(nav.slice(6).concat(state.role==='parent'?[['parent','Family progress','chart']]:state.role==='teacher'?[['teacher','Classrooms','chart']]:state.role==='admin'?[['admin','Content Studio','pen']]:[]))+'</nav><div class="sidebar-bottom"><a class="mode-link" href="#settings">'+icon('help')+'Accessibility</a></div>';
- $('#mobile').innerHTML=links([nav[0],nav[1],nav[3],nav[4],['more','More','more']]);
+ $('#mobile').innerHTML=links([nav[0],nav[1],nav[2],nav[3],['more','More','more']]);
  $('#topbar').innerHTML='<div class="top-heading">'+schoolLogo('header-logo')+'<span class="crumb">'+escape(nav.find(x=>x[0]===route)?.[1]||({world:'Adventure',lesson:'Adventure',activity:'Practice',materials:'Study Materials',teacher:'Classrooms',admin:'Content Studio',more:'Explore'})[route]||'LUGHA')+'</span></div><div class="top-stats"><a href="#progress" class="chip" aria-label="'+state.streak+' day streak"><span class="fire">'+icon('flame')+'</span>'+state.streak+'</a><a href="#rewards" class="chip" aria-label="'+state.gems+' gems"><span class="gem">'+icon('gem')+'</span>'+state.gems+'</a><a href="#progress" class="chip"><span class="xp">'+icon('bolt')+'</span>'+state.xp+' XP</a><button class="avatar" data-action="'+(state.guest?'account':'profile')+'" aria-label="Account">'+escape(cosmetics[state.profile.equipped]?.[2]||state.profile.avatar)+'</button></div>';
 }
 function unlocked(world){return Boolean(preview)||world===0||state.bosses.includes(world-1);}
@@ -105,7 +108,7 @@ function arcadePage(){
   return '<section class="panel arcade-frame">'+link('LUGHA Arcade','videos/games','outline small')+'<div class="arcade-cover" style="border-radius:14px;margin-top:10px"><h1>'+game.title+'</h1><p>'+game.description+'</p></div><p>'+game.instructions+'</p><p>Use arrow keys, WASD, or touch controls. Press P to pause. '+(best?'Personal best: '+best.score+' points.':'')+'</p><form id="arcade-start"><label>Difficulty<select name="difficulty">'+opts(difficulty,suggested)+'</select></label><label>Question world<select name="world"><option value="">Mixed practice</option>'+worlds.map((world,i)=>'<option value="'+i+'" '+(args[1]===String(i)?'selected':'')+'>'+world[0]+'</option>').join('')+'</select></label><label class="check"><input type="checkbox" name="assist" '+(state.profile.mode!=='Normal'||state.profile.schoolAssist?'checked':'')+'> Untimed assist · remove hazards and move one step at a time</label><button class="btn">Start game</button></form></section>';
  }
  if(gameRun.done)return '<section class="panel arcade-frame celebrate"><h1>Mission complete</h1><p>'+game.title+' · '+gameRun.score+' points · '+gameRun.accuracy+'% accuracy</p><p>Personal best: '+gameRun.best.score+' points'+(gameRun.earned?' · +50 XP · +5 gems':'')+'</p><div class="row">'+btn('Play again','arcadereset')+link('LUGHA Arcade','videos/games','outline')+(gameRun.lesson?link(gameRun.accuracy<80?'Review lesson':'Continue lesson','lesson/'+gameRun.lesson,'subtle'):'')+'</div></section>';
- return '<section class="panel arcade-frame"><div class="heading"><h2>'+game.title+'</h2><div class="arcade-score"><span id="arcade-score">0</span> pts</div></div><div id="arcade-checkpoint" class="meta"></div><div class="arcade-prompt" id="arcade-prompt"></div><ul class="arcade-runes" aria-label="Answer choices">'+[...'ABCD'].map(letter=>'<li data-rune hidden><span class="rarity">'+letter+'</span><bdi lang="ar" dir="rtl"></bdi></li>').join('')+'</ul><div class="cabinet-scene"><canvas id="arcade-canvas">Use the directional buttons below to move.</canvas></div><div class="pad" aria-label="Game controls">'+[['w','◀','Move left'],['n','▲','Move up'],['s','▼','Move down'],['e','▶','Move right']].map(([key,label,desc])=>'<button type="button" data-move="'+key+'" aria-label="'+desc+'" class="btn subtle">'+label+'</button>').join('')+(game.action?'<button type="button" class="btn subtle" data-move="x">'+game.action+'</button>':'')+'<button type="button" class="btn outline" id="arcade-pause">Pause</button>'+btn('Restart','arcadereset','outline')+'</div><p id="arcade-status" class="arcade-status" role="status"></p></section>';
+ return '<section class="panel arcade-frame"><div class="heading"><h2>'+game.title+'</h2><div class="arcade-score"><span id="arcade-score">0</span> pts</div></div><div id="arcade-checkpoint" class="meta"></div><div class="arcade-prompt" id="arcade-prompt"></div><ul class="arcade-runes" aria-label="Answer choices">'+[...'ABCD'].map(letter=>'<li data-rune hidden><span class="rarity">'+letter+'</span><bdi lang="ar" dir="rtl"></bdi></li>').join('')+'</ul><div id="arcade-audio" class="row arcade-audio" aria-label="Arcade pronunciation"><button type="button" class="btn outline small" data-question-audio>Hear question</button>'+[...'ABCD'].map(letter=>'<button type="button" class="btn outline small" data-option-audio>Hear '+letter+'</button>').join('')+btn('Stop audio','tutorstop','outline small')+'</div><div class="cabinet-scene"><canvas id="arcade-canvas">Use the directional buttons below to move.</canvas></div><div class="pad" aria-label="Game controls">'+[['w','◀','Move left'],['n','▲','Move up'],['s','▼','Move down'],['e','▶','Move right']].map(([key,label,desc])=>'<button type="button" data-move="'+key+'" aria-label="'+desc+'" class="btn subtle">'+label+'</button>').join('')+(game.action?'<button type="button" class="btn subtle" data-move="x">'+game.action+'</button>':'')+'<button type="button" class="btn outline" id="arcade-pause">Pause</button>'+btn('Restart','arcadereset','outline')+'</div><p id="arcade-status" class="arcade-status" role="status"></p></section>';
 }
 function report(){
  const certificate=args[0]==='certificate';
@@ -136,8 +139,9 @@ function lessonPage(){
 
  return '<section class="panel activity">'+link('Back to '+worlds[lesson.world][0],'world/'+lesson.world,'outline small')+'<p class="meta">Study card '+(study.cursor+1)+' of '+lesson.items.length+'</p><h2>'+escape(lesson.title)+'</h2>'+progress((study.cursor+1)*100/lesson.items.length,'Study cards')+'<div class="study-word"><bdi class="ar big" lang="ar" dir="rtl">'+escape(item.ar)+'</bdi></div><div class="row">'+soundButtons(item.ar)+btn(study.meaning?'Hide meaning':'Show meaning','meaning','subtle small')+btn(study.example?'Hide transliteration':'Show transliteration','example','outline small')+'</div>'+(study.meaning?'<p class="meaning"><strong>Meaning</strong> · '+escape(item.en)+'</p>':'')+(study.example?'<p class="phonetic"><strong>Transliteration</strong> · '+escape(item.say)+'</p>':'')+'<div class="row">'+(study.cursor?btn('Previous','study:-1','outline'):'')+(study.cursor<lesson.items.length-1?btn('Next','study:1','subtle'):'')+link('Watch lesson','videos/'+lesson.id,'subtle')+link('Play related game',gameForLesson(lesson),'outline')+btn('Practise','start:lesson:'+lesson.id)+'</div></section>';
 }
-function soundButtons(value){
- return btn('Listen','speak:'+encodeURIComponent(value),'outline small')+btn('Pause or resume','pause','outline small')+btn('Replay','speak:'+encodeURIComponent(value),'outline small');
+function soundButtons(value,label='Listen'){
+ const encoded=encodeURIComponent(value);
+ return btn(icon('speaker')+' '+label,'speak:'+encoded,'outline small')+btn('Replay slowly','speakslo:'+encoded,'outline small')+btn('Stop audio','tutorstop','outline small');
 }
 function gamePage(){
  const index=Number(args[0]),g=games[index];
@@ -166,7 +170,7 @@ function activityPage(){
  const r=round,q=r.next;
  const title=({lesson:lessons.find(x=>x.id===r.target)?.title,game:games[r.target]?.[0],boss:'World challenge',revision:'Revision mission',writing:'Writing check',video:'Video knowledge check',placement:'Placement quiz'})[r.kind];
  if(r.recommendation)return '<section class="panel activity"><h2>Suggested starting level</h2><p>'+escape(r.recommendation)+' · '+r.score+'% score</p><p>Choose this level to personalise Layla and save it in your profile. Adventure worlds still unlock through practice.</p><div class="row">'+btn('Use suggested level','placementlevel')+link('Return to Settings','settings','outline')+'</div></section>';
- if(r.score!==null)return '<section class="panel activity celebrate"><div class="tile-icon art-chip">🦊</div>'+victory(r)+'<h2>Great work, '+escape(state.profile.name)+'!</h2><p>'+escape(title)+(q.type==='trace'?' · self-assessment saved':' complete · '+r.score+'% score')+'</p><p>'+ (r.earned?'Your progress and rewards are saved.':'Your earlier completion rewards are already saved.')+'</p><div class="row">'+link('Continue learning',r.kind==='boss'?'adventure':r.kind==='lesson'?'world/'+lessons.find(x=>x.id===r.target).world:'home')+btn('Replay','replay','outline')+link('View progress','progress','outline')+'</div></section>';
+ if(r.score!==null)return '<section class="panel activity celebrate"><div class="tile-icon art-chip">🦊</div>'+victory(r)+'<h2>Great work, '+escape(state.profile.name)+'!</h2><p>'+escape(title)+(q.type==='trace'?' · self-assessment saved':' complete · '+r.score+'% score')+'</p><p>'+ (preview?'This practice result lasts until you refresh.':r.earned?'Your progress and rewards are saved.':'Your earlier completion rewards are already saved.')+'</p><div class="row">'+link('Continue learning',r.kind==='boss'?'adventure':r.kind==='lesson'?'world/'+lessons.find(x=>x.id===r.target).world:'home')+btn('Replay','replay','outline')+link('View progress','progress','outline')+'</div></section>';
  let controls='';
  const options=q.options||[];
  if(q.type==='order'){
@@ -206,7 +210,7 @@ function mountCanvas(){
 }
 function writingPage(){
  const list=lessons.flatMap(x=>x.items),item=list[writing.index]||list[0];
- return intro('Writing Lab','Trace a letter, write a word or try dictation. Compare your work with the guide to check it yourself.')+'<div class="panel activity"><div class="row">'+btn('Tracing','writingmode:trace',writing.dictation?'outline':'subtle')+btn('Dictation','writingmode:dictation',writing.dictation?'subtle':'outline')+btn('Previous exercise','writingprev','outline')+btn('Next exercise','writingnext','outline')+'</div><p>Exercise '+(writing.index+1)+' of '+list.length+'</p>'+(writing.dictation?soundButtons(item.ar)+btn('Reveal guide','reveal-writing','subtle small'):'<p>'+ar(item.ar)+' · '+escape(item.en)+'</p>')+canvas(writing.dictation&&!writing.reveal?'':item.ar)+'<div class="row keypad" aria-label="Arabic keyboard">'+alphabetLetters.map(x=>btn(ar(x),'key:'+encodeURIComponent(x),'outline small')).join('')+btn('Space','key:%20','outline small')+'</div>'+btn('Save self-assessment','save-writing:'+item.id)+'</div>';
+ return intro('Writing Lab','Trace a letter, write a word or try dictation. Compare your work with the guide to check it yourself.')+'<div class="panel activity"><div class="row">'+btn('Tracing','writingmode:trace',writing.dictation?'outline':'subtle')+btn('Dictation','writingmode:dictation',writing.dictation?'subtle':'outline')+btn('Previous exercise','writingprev','outline')+btn('Next exercise','writingnext','outline')+'</div><p>Exercise '+(writing.index+1)+' of '+list.length+'</p>'+(writing.dictation?soundButtons(item.ar)+btn('Reveal guide','reveal-writing','subtle small'):'<p>'+ar(item.ar)+' · '+escape(item.en)+'</p>'+soundButtons(item.ar))+canvas(writing.dictation&&!writing.reveal?'':item.ar)+'<div class="row keypad" aria-label="Arabic keyboard">'+alphabetLetters.map(x=>btn(ar(x),'key:'+encodeURIComponent(x),'outline small')).join('')+btn('Space','key:%20','outline small')+'</div>'+btn('Save self-assessment','save-writing:'+item.id)+'</div>';
 }
 const lessonGame = lesson=>['maze','dash','snake','blocks','ninja','quest','cross','invaders'][lesson.world]||'maze';
 const gameForLesson = lesson=>'arcade/'+lessonGame(lesson)+'/'+lesson.world+'/'+lesson.id;
@@ -221,7 +225,7 @@ function classroomPage(){
   :'<section class="panel"><form id="join-form"><label>Classroom joining code<input name="code" required maxlength="20" autocapitalize="characters" spellcheck="false"></label><button class="btn">Join classroom</button></form>'+(demoReturn?'<p>Try the demo class with <strong>ARABIC26</strong>, or use a code made in the Teacher demo in this tab.</p>':'')+(joined.length?'<h3>Joined classrooms</h3><ul>'+joined.map(room=>'<li>'+escape(room.name)+'</li>').join('')+'</ul>':'')+'</section><section class="panel" id="student-assignments"><h2>Assignments</h2>'+assignmentList(assignments,true)+'</section>');
 }
 function videosPage(){
- if(!args[0]||args[0]==='games')return intro('Videos & Games','Watch narrated lessons at your own pace, then practise in the Arcade.')+'<div class="row keypad">'+link('Jump to games','videos/games','outline small')+'</div><div class="grid">'+worlds.map((world,i)=>{const lesson=lessons.find(x=>x.world===i);return card(icon('video'),world[0],escape(lesson.title)+' · '+(lesson.items.length*6)+' seconds',link('Watch lesson','videos/'+lesson.id,'subtle'),world[3]);}).join('')+'</div>'+gameGrid();
+ if(!args[0]||args[0]==='games')return intro('Watch &amp; Play Studio','Watch narrated lessons at your own pace, then practise in the Arcade.')+'<div class="row keypad">'+link('Jump to games','videos/games','outline small')+'</div><div class="grid">'+worlds.map((world,i)=>{const lesson=lessons.find(x=>x.world===i);return card(icon('video'),world[0],escape(lesson.title)+' · '+(lesson.items.length*6)+' seconds',link('Watch lesson','videos/'+lesson.id,'subtle'),world[3]);}).join('')+'</div>'+gameGrid();
  const lesson=lessons.find(x=>x.id===args[0]);
  if(!lesson)return intro('Video unavailable','Choose another video lesson.');
  if(video?.id!==lesson.id){
@@ -277,7 +281,18 @@ function preferenceForm(onboarding=false){
  const select=(title,name,values)=>'<label>'+title+'<select name="'+name+'">'+opts(values,String(p[name]))+'</select></label>';
  const number=(title,name,min,max,step)=>'<label>'+title+'<input type="number" name="'+name+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+(p[name]??1)+'"></label>';
  const check=(title,name)=>'<label class="check"><input type="checkbox" name="'+name+'" '+(p[name]?'checked':'')+'>'+title+'</label>';
- return '<form id="preferences"><label>Display name<input name="name" maxlength="32" required value="'+escape(p.name)+'"></label><div class="grid two">'+select('Arabic proficiency','level',['Complete Beginner','Beginner','Intermediate','Advanced'])+select('Daily target (minutes)','minutes',['5','10','15','20'])+(onboarding?'':select('Reading layout','mode',['Normal','Special','Dyslexia']))+select('Colour theme','theme',['Light','Dark','Cream','High contrast'])+select('Avatar','avatar',['🦊','🌟','🌙','🐪','🌵'])+'</div><label>Learning goal<input name="goal" maxlength="80" value="'+escape(p.goal)+'"></label>'+(!onboarding?'<h3>Accessibility</h3><div class="grid two">'+number('English text size (%)','english',85,145,1)+number('Arabic text size (%)','arabic',85,175,1)+number('Line spacing','spacing',1.3,2.3,.05)+number('Speech speed','speed',.5,1.25,.05)+number('Video pace','videoSpeed',.5,1.5,.25)+'</div>'+check('Reduce motion','motion')+check('Use a clearer reading font','readingFont')+check('Simplify navigation and reduce visual clutter','simplified')+check('Speak activity instructions when possible','audioInstructions')+check('Play answer sounds','sound')+check('Share an anonymous alias and XP in enabled classrooms','leaderboard'):'')+'<button class="btn">'+(onboarding?'Start my adventure':'Save preferences')+'</button></form>';
+ return '<form id="preferences"><label>Display name<input name="name" maxlength="32" required value="'+escape(p.name)+'"></label><div class="grid two">'+select('Arabic proficiency','level',['Complete Beginner','Beginner','Intermediate','Advanced'])+select('Daily target (minutes)','minutes',['5','10','15','20'])+(onboarding?'':select('Reading layout','mode',['Normal','Special','Dyslexia']))+select('Colour theme','theme',['Light','Dark','Cream','High contrast'])+select('Avatar','avatar',['🦊','🌟','🌙','🐪','🌵'])+'</div><label>Learning goal<input name="goal" maxlength="80" value="'+escape(p.goal)+'"></label>'+(!onboarding?'<h3>Accessibility</h3><div class="grid two">'+number('English text size (%)','english',85,145,1)+number('Arabic text size (%)','arabic',85,175,1)+number('Line spacing','spacing',1.3,2.3,.05)+number('Speech speed','speed',.5,1.25,.05)+'<label>Arabic voice<select id="arabic-voice" name="arabicVoice" aria-describedby="arabic-voice-status"></select></label>'+number('Video pace','videoSpeed',.5,1.5,.25)+'</div><p id="arabic-voice-status" class="meta" role="status"></p>'+check('Reduce motion','motion')+check('Use a clearer reading font','readingFont')+check('Simplify navigation and reduce visual clutter','simplified')+check('Speak activity instructions when possible','audioInstructions')+check('Play answer sounds','sound')+check('Share an anonymous alias and XP in enabled classrooms','leaderboard'):'')+'<button class="btn">'+(onboarding?'Start my adventure':'Save preferences')+'</button></form>';
+}
+function refreshVoiceList(){
+ const select=$('#arabic-voice');
+ if(!select)return;
+ const available=speech.voices('ar'),selected=select.dataset.loaded?select.value:state.profile.arabicVoice||'';
+ select.replaceChildren(new Option('Automatic Arabic voice',''));
+ for(const voice of available)select.append(new Option(voice.name+' ('+voice.lang+')',voice.voiceURI));
+ if(selected&&!available.some(voice=>voice.voiceURI===selected))select.append(new Option('Saved voice unavailable on this device',selected));
+ select.value=selected;select.dataset.loaded="true";
+ const status=$('#arabic-voice-status');
+ if(status)status.textContent=available.length?'Choose from the Arabic voices installed on this device.':'No Arabic voices detected. Install one in your device settings to use generated speech.';
 }
 function settingsPage(){
  return intro('Settings','Make LUGHA work the way you learn best.')+'<div class="grid two"><section class="panel">'+(!state.profile.onboarded?btn('Open guided setup','onboarding','subtle small')+'<p></p>':'')+preferenceForm()+'<p></p>'+btn('Take optional placement quiz','start:placement:quiz','outline small')+'</section><div class="stack"><section class="panel"><h3>Account</h3><p>'+(state.guest?'Use a school-assigned account to keep your learning history.':'Your learning history is saved to your account.')+'</p><div class="row">'+(state.guest?btn('School sign-in','account'):btn('Sign out','logout','outline'))+'</div></section><section class="panel"><h3>Classroom</h3><p>Enter the joining code provided by your teacher.</p><form id="join-form"><label>Joining code<input name="code" required maxlength="20"></label><button class="btn subtle">Join classroom</button></form>'+(assignments.length?'<h3>Assignments</h3>'+assignments.map(x=>'<p>'+escape(x.title)+' · '+escape(x.name)+' '+link('Open assignment',assignmentRoute(x.lesson,x.custom?x.id:null),'outline small')+'</p>').join(''):'')+'</section></div></div>';
@@ -287,7 +302,8 @@ function tutorAvatar(){
  return '<svg viewBox="0 0 200 220" aria-hidden="true" focusable="false" class="layla-face"><path d="M22 216q7-39 49-49h58q42 10 49 49z" fill="#005baa"/><path d="M56 135q-19-12-14-46C42 53 64 27 100 27s58 26 58 62q5 34-14 46l8 45H48z" fill="#213653"/><path d="M83 151h34v32q-17 19-34 0z" fill="#bd7b58"/><ellipse cx="100" cy="103" rx="43" ry="54" fill="#dfa17c"/><path d="M55 96q-2-49 45-51 39 0 45 42-24-10-35-28-15 30-55 37z" fill="#213653"/><g class="layla-eyes" fill="#243149"><circle cx="81" cy="105" r="4"/><circle cx="119" cy="105" r="4"/></g><path d="M100 105l-4 14h7" fill="none" stroke="#b97452" stroke-width="2" stroke-linecap="round"/><path class="layla-smile" d="M87 131q13 13 26 0" fill="none" stroke="#82454a" stroke-width="3" stroke-linecap="round"/><ellipse class="layla-mouth" cx="100" cy="135" rx="10" ry="6" fill="#82454a"/><path d="M76 183l24 26 24-26-7-13q-17 20-34 0z" fill="#55c7ef"/></svg>';
 }
 function tutorCard(turn){
- return escape(turn.text)+(turn.sample?'<div class="tutor-example">'+ar(turn.sample)+(turn.transliteration?'<span>'+escape(turn.transliteration)+'</span>':'')+(turn.translation?'<span>'+escape(turn.translation)+'</span>':'')+btn('Hear phrase','speak:'+encodeURIComponent(turn.sample),'outline small')+'</div>':'');
+ const arabic=turn.sample||turn.text.match(/[\p{Script=Arabic}\p{M}]+(?:[\s،؟]+[\p{Script=Arabic}\p{M}]+)*/gu)?.join('، ');
+ return escape(turn.text)+(arabic&&turn.role!=='user'?'<div class="tutor-example">'+(turn.sample?ar(turn.sample):'')+(turn.transliteration?'<span>'+escape(turn.transliteration)+'</span>':'')+(turn.translation?'<span>'+escape(turn.translation)+'</span>':'')+soundButtons(arabic,'Listen to response')+'</div>':'');
 }
 function tutorPage(){
  const enabled=state.ai&&!state.guest&&state.role==='student';
@@ -342,7 +358,11 @@ async function loadCourses(){
  const container=$('#teacher-courses');
  if(!container)return;
  const courses=await api('courses');
- if(container.isConnected)container.innerHTML=courses.length?courses.map(course=>'<article class="course-draft"><span class="chip">Draft · '+escape(course.level)+'</span><h3>'+escape(course.title)+'</h3><p>'+escape(course.description)+'</p>'+(course.lesson?'<p>Starter lesson · '+escape(lessons.find(item=>item.id===course.lesson)?.title||course.lesson)+'</p>':'')+'</article>').join(''):'<p>Your course drafts will appear here.</p>';
+ if(container.isConnected)container.innerHTML=courses.length?courses.map(course=>{
+  const lesson=lessons.find(item=>item.id===course.lesson);
+  const upload=lesson&&!preview?'<details><summary>Attach pronunciation recording</summary><form class="pronunciation-upload"><input type="hidden" name="course" value="'+escape(course.id)+'"><label>Arabic phrase<select name="item">'+lesson.items.map(item=>'<option value="'+escape(item.id)+'">'+escape(item.ar)+' · '+escape(item.en)+'</option>').join('')+'</select></label><label>MP3 or WAV, up to 1.5 MB<input name="recording" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" required></label><button class="btn">Upload recording</button></form></details>':'';
+  return '<article class="course-draft"><span class="chip">Draft · '+escape(course.level)+'</span><h3>'+escape(course.title)+'</h3><p>'+escape(course.description)+'</p>'+(lesson?'<p>Starter lesson · '+escape(lesson.title)+'</p>':'')+upload+'</article>';
+ }).join(''):'<p>Your course drafts will appear here.</p>';
 }
 async function loadClasses(){
  const rooms=await api('classrooms');
@@ -423,20 +443,21 @@ function gardensPage(){
  return '<section class="panel garden-panel">'+link('Back to Adventure','adventure','outline small')+'<div class="heading"><h1>Greeting Gardens</h1><strong id="garden-counter"></strong></div><p>Collect all three Arabic phrases to open the garden gate. Use the arrow keys or A and D to move, and Up or Space to jump. You can jump again in the air.</p>'+
  '<div class="garden-stage"><canvas id="garden-canvas" tabindex="0" aria-label="Greeting Gardens side-scrolling practice course"></canvas></div>'+
  '<div class="pad garden-controls" aria-label="Adventure controls"><button class="btn subtle" data-garden-control="left" aria-label="Move left">←</button><button class="btn subtle" data-garden-control="right" aria-label="Move right">→</button><button class="btn" data-garden-control="jump">Jump</button><button class="btn outline" id="garden-pause">Pause</button><button class="btn outline" id="garden-restart">Restart</button></div>'+
- '<div class="garden-caption"><bdi id="garden-phrase" lang="ar" dir="rtl" class="ar"></bdi><span id="garden-translation"></span><button class="btn outline small" id="garden-audio" disabled>Hear phrase</button></div>'+
+ '<div class="garden-caption"><bdi id="garden-phrase" lang="ar" dir="rtl" class="ar"></bdi><span id="garden-translation"></span><button class="btn outline small" id="garden-audio" disabled>Hear Arabic</button><button class="btn outline small" id="garden-audio-slow" disabled>Replay slowly</button></div>'+
  '<p role="status" id="garden-status">Find the three greeting phrases.</p><section id="garden-finish" class="panel" hidden><h2>Greeting Gardens complete</h2><p>You collected all three greeting phrases and reached the gate.</p>'+link('Return to Adventure','adventure','outline')+'</section><p class="meta">Practice progress lasts while this level is open.</p></section>';
 }
 function render(){
  if(!state)return;
  document.body.toggleAttribute('data-identity',route==='login'||route==='recover');
  apply();chrome();
- const views={home:state.role==='parent'?parentPage:state.role==='teacher'?teacherPage:home,learn:learnPage,'arcade-games':()=>intro('Arcade Games','Play an Arabic challenge in the Arcade.')+gameGrid(),adventure:adventurePage,gardens:gardensPage,world:worldPage,lesson:lessonPage,game:gamePage,arcade:arcadePage,about,report,login:loginPage,recover:loginPage,activity:activityPage,tutor:tutorPage,writing:writingPage,classroom:classroomPage,videos:videosPage,revision,progress:progressPage,materials,rewards,settings:settingsPage,parent:parentPage,teacher:state.role==='teacher'?teacherPage:null,admin:state.role==='admin'?adminPage:null,more:()=>intro('Explore LUGHA','Find a learning activity or manage your account.')+'<div class="grid two">'+nav.concat(state.role==='parent'?[['parent','Family progress','chart']]:state.role==='teacher'?[['teacher','Classrooms','chart']]:state.role==='admin'?[['admin','Content Studio','pen']]:[]).map(([url,title,symbol])=>link(icon(symbol)+' '+title,url,'outline')).join('')+'</div>'};
+ const views={home:state.role==='parent'?parentPage:state.role==='teacher'?teacherPage:home,learn:learnPage,adventure:adventurePage,gardens:gardensPage,world:worldPage,lesson:lessonPage,game:gamePage,arcade:arcadePage,about,report,login:loginPage,recover:loginPage,activity:activityPage,tutor:tutorPage,writing:writingPage,classroom:classroomPage,videos:videosPage,revision,progress:progressPage,materials,rewards,settings:settingsPage,parent:parentPage,teacher:state.role==='teacher'?teacherPage:null,admin:state.role==='admin'?adminPage:null,more:()=>intro('Explore LUGHA','Find a learning activity or manage your account.')+'<div class="grid two">'+nav.concat(state.role==='parent'?[['parent','Family progress','chart']]:state.role==='teacher'?[['teacher','Classrooms','chart']]:state.role==='admin'?[['admin','Content Studio','pen']]:[]).map(([url,title,symbol])=>link(icon(symbol)+' '+title,url,'outline')).join('')+'</div>'};
  disposeArcade();
  const demoBanner=state.demo?'<aside class="panel preview-banner"><strong>Demonstration account</strong><span>'+(demoReturn?'Practice scores and settings last until you refresh.':'Fictional records for testing.')+'</span></aside>':'';
  const previewBanner=preview&&!demoReturn?'<aside class="panel preview-banner" aria-label="Preview mode"><strong>Guest preview</strong><span>Explore lessons and play the Arcade. Scores and settings last until you refresh.</span></aside>':'';
  main.innerHTML=(document.body.hasAttribute('data-identity')?'':demoBanner+previewBanner)+(Object.hasOwn(views,route)&&views[route]||home)();
  mountCanvas();
- if(route==='arcade'&&gameRun&&!gameRun.done)disposeArcade=mountArcade(main,{gameRun,profile:state.profile,api,notify,onFinish(result){state=result.state;render();}});
+ refreshVoiceList();
+ if(route==='arcade'&&gameRun&&!gameRun.done)disposeArcade=mountArcade(main,{gameRun,profile:state.profile,api,speak,notify,onFinish(result){state=result.state;render();}});
  else if(route==='gardens')disposeArcade=mountGardens(main,{profile:state.profile,speak});
  if(route==='progress')api('classroom-rankings').then(list=>{
   const target=$('#class-rankings');
@@ -447,22 +468,32 @@ function render(){
  if(route==='admin')api('admin/school').then(renderSchoolAdmin).catch(e=>notify(e.message));
  if(route==='admin')api('admin').then(list=>{if($('#accounts'))$('#accounts').innerHTML='<h3 style="margin-top:14px">Registered accounts</h3>'+list.map(x=>'<p>'+escape(x.email)+' · '+escape(x.role)+'</p>').join('');}).catch(e=>notify(e.message));
 }
-function stopAudio(){
- window.speechSynthesis?.cancel();playing=null;
- document.querySelector('.layla')?.classList.remove('talking');
- document.getElementById('tutor-status')?.replaceChildren('Ready to practise');
+const speech=createSpeechService(window,{onUnavailable:notify,onState(status,text){
+ $('.layla')?.classList.toggle('talking',status==='playing');
+ const statusNode=$('#audio-status');
+ if(statusNode)statusNode.textContent=({loading:'Preparing audio…',playing:'Audio playing',paused:'Audio paused'})[status]||'';
+ const encoded=text?encodeURIComponent(text):'';
+ document.querySelectorAll('[data-action^="speak:"],[data-action^="speakslo:"],[data-audio-text]').forEach(button=>{
+  const matching=button.dataset.audioText===text||Boolean(encoded&&button.dataset.action?.endsWith(':'+encoded));
+  button.classList.toggle('audio-playing',status==='playing'&&matching);
+ });
+}});
+function stopAudio(){speech.stop();}
+function speak(value,language='ar',quiet=false,slower=false){
+ const profile=state.profile;
+ return speech.play(value,{language,quiet,preferred:language==='ar'?profile.arabicVoice:'',rate:slower?Math.min(.65,profile.speed):profile.speed,recordingUrl:language==='ar'?recordings.get(value):undefined});
 }
-function speak(value,language='ar',quiet=false){
- if(!value||!('speechSynthesis' in window)){notify('Arabic speech is unavailable on this device.');return;}
- const voice=speechSynthesis.getVoices().find(x=>x.lang.toLowerCase().split(/[-_]/)[0]===language);
- if(!voice){if(!quiet)notify('No Arabic voice is installed. Add an Arabic voice in your device settings to use audio.');return;}
- stopAudio();
- playing=new SpeechSynthesisUtterance(value);playing.voice=voice;playing.lang=voice.lang;playing.rate=state.profile.speed;
- playing.onstart=()=>$('.layla')?.classList.add('talking');
- playing.onend=()=>$('.layla')?.classList.remove('talking');
- playing.onerror=e=>{if(!['canceled','interrupted'].includes(e.error))notify('Arabic audio could not play.');$('.layla')?.classList.remove('talking');};
- speechSynthesis.speak(playing);
+async function refreshRecordings(){
+ const account=state;
+ recordings.clear();
+ if(preview||account.guest||!['teacher','student'].includes(account.role))return;
+ try{
+  const entries=await api('pronunciations');
+  if(state===account)recordings=new Map(entries.map(item=>[item.phrase,'/api/pronunciations/'+encodeURIComponent(item.id)]));
+ }catch{}
 }
+window.speechSynthesis?.addEventListener('voiceschanged',refreshVoiceList);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopAudio();});
 function mic(){
  const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
  if(!Speech){notify('Microphone transcription is unavailable in this browser. You can type your reply.');return;}
@@ -538,7 +569,7 @@ function routeChange(){
  if(video)video.running=false;
  clearTimeout(tracking);stopAudio();recognition?.abort();
  [route,...args]=(location.hash.slice(1)||(state.guest?'login/student':dashboards[state.role]||'home')).split('/');
- if(route==='games'){route='videos';args=['games'];history.replaceState(null,'','#videos/games');}
+ if(route==='games'||route==='arcade-games'){route='videos';args=['games'];history.replaceState(null,'','#videos/games');}
  if(route!=='arcade'||gameRun?.routeKey!==args.join('/'))gameRun=null;
  const request=++accountRequest;
  if(state.role==='parent'&&['parent','home'].includes(route))api('parent/children').then(children=>{if(request===accountRequest&&state.role==='parent'&&['parent','home'].includes(route)){parentChildren=children;render();}}).catch(e=>notify(e.message));
@@ -564,6 +595,7 @@ async function action(name,raw){
   case 'profile':location.hash='settings';return;
   case 'closedialog':dialog.close();return;
   case 'logout':
+   recordings.clear();
    if(demoReturn){
     ({state,preview,lessons}=demoReturn);
     demoReturn=null;
@@ -577,8 +609,9 @@ async function action(name,raw){
   case 'study':study.cursor+=Number(raw);study.meaning=study.example=false;stopAudio();break;
   case 'start':{const [kind,target]=raw.split(':');await start(kind,target);return;}
   case 'replay':await start(round.kind,round.target,round.difficulty,round.visual);return;
-  case 'speak':speak(decodeURIComponent(raw));return;
-  case 'pause':if(window.speechSynthesis?.paused)speechSynthesis.resume();else if(window.speechSynthesis?.speaking)speechSynthesis.pause();return;
+  case 'speak':void speak(decodeURIComponent(raw));return;
+  case 'speakslo':void speak(decodeURIComponent(raw),'ar',false,true);return;
+  case 'pause':speech.toggle();return;
   case 'answer':await answer(round.next.options[Number(raw)]);return;
   case 'visualgame':await start('game',4,round.difficulty,true);return;
   case 'order':if(!round.order.includes(Number(raw)))round.order.push(Number(raw));break;
@@ -642,6 +675,21 @@ document.addEventListener('submit',async event=>{
  busy=true;
  const form=event.target, data=Object.fromEntries(new FormData(form,event.submitter));
  try{
+  if(form.classList.contains('pronunciation-upload')){
+   const file=data.recording;
+   if(!file?.size||file.size>1500000)throw Error('Choose an MP3 or WAV recording up to 1.5 MB.');
+   const audio=await new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(String(reader.result).split(',')[1]);
+    reader.onerror=()=>reject(Error('Could not read the recording.'));
+    reader.readAsDataURL(file);
+   });
+   await api('pronunciations',{course:data.course,item:data.item,audio});
+   form.reset();
+   await refreshRecordings();
+   notify('Pronunciation recording uploaded.');
+   return;
+  }
   if(form.classList.contains('school-admin-form')){
    data.support=Object.fromEntries(Object.keys(data).filter(key=>key.startsWith('support-')).map(key=>[key.slice(8),true]));
    await api('admin/school',data);
@@ -672,6 +720,7 @@ document.addEventListener('submit',async event=>{
       lessons=preview.lessons;
       assignments=[];parentChildren=[];parentChild='';
       resetSmartArabic();
+      recordings.clear();
       location.hash=dashboards[state.role]||'home';
       routeChange();
       break;
@@ -686,6 +735,7 @@ document.addEventListener('submit',async event=>{
       notify('Password updated. Sign in with the new password.');
      }else{
       state=await api('login',{email:username,password:data.password,role:data.role,remember:data.remember==='on'});
+      void refreshRecordings();
       resetSmartArabic();
       parentChildren=[];parentChild='';
       location.hash=dashboards[state.role]||'home';
@@ -740,6 +790,7 @@ async function init(){
   }
   if(!preview)[lessons,branding]=await Promise.all([api('content'),api('branding')]);
   if(!state)state=await api('guest',{});
+  void refreshRecordings();
   resetSmartArabic=mountSmartArabic({
    icon,speak,canAsk:()=>state.ai&&!state.guest&&state.role==='student',
    inChallenge:()=>route==='activity'||route==='game'||(route==='arcade'&&gameRun&&!gameRun.done),

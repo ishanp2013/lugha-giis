@@ -141,7 +141,7 @@ function stage(board,canvas,soft,player=board.player){
   slab(ctx,x-5,y-7,10,4,2,'#254858');
  }
 }
-export function mountArcade(root,{gameRun,profile,api,onFinish,notify}){
+export function mountArcade(root,{gameRun,profile,api,speak,onFinish,notify}){
  const canvas=root.querySelector('#arcade-canvas');
  if(!canvas||!gameRun.next)return ()=>{};
  canvas.width=logicalWidth;canvas.height=logicalHeight;
@@ -154,6 +154,7 @@ export function mountArcade(root,{gameRun,profile,api,onFinish,notify}){
  let previousPlayer=board.player,smoothUntil=0,swipeStart;
  const abort=new AbortController(), {signal}=abort;
  const status=root.querySelector('#arcade-status'), score=root.querySelector('#arcade-score'), pause=root.querySelector('#arcade-pause');
+ const audio=root.querySelector('#arcade-audio');
  const confirm=document.createElement('dialog');
  confirm.className='arcade-confirm';
  confirm.setAttribute('aria-labelledby','arcade-confirm-title');
@@ -168,7 +169,18 @@ export function mountArcade(root,{gameRun,profile,api,onFinish,notify}){
   root.querySelector('#arcade-prompt').textContent=gameRun.next.prompt;
   root.querySelectorAll('[data-rune]').forEach((item,i)=>{item.hidden=i>=gameRun.next.options.length;item.querySelector('bdi').textContent=gameRun.next.options[i]||'';});
   root.querySelector('#arcade-checkpoint').textContent='Checkpoint '+(gameRun.position+1)+' / '+gameRun.total;
+  if(audio){
+   audio.querySelector('[data-question-audio]').dataset.audioText=gameRun.next.prompt;
+   audio.querySelectorAll('[data-option-audio]').forEach((button,index)=>{
+    button.hidden=index>=gameRun.next.options.length;
+    button.dataset.audioText=gameRun.next.options[index]||'';
+   });
+  }
  };
+ audio?.addEventListener('click',event=>{
+  const control=event.target.closest('[data-audio-text]');
+  if(control?.dataset.audioText)void speak(control.dataset.audioText,/\p{Script=Arabic}/u.test(control.dataset.audioText)?'ar':'en');
+ },{signal});
  const draw=(time=performance.now())=>{
   const cssWidth=canvas.getBoundingClientRect().width||logicalWidth;
   const pixels=Math.round(cssWidth*Math.min(3,window.devicePixelRatio||1));

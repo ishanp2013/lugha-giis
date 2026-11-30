@@ -21,6 +21,7 @@ export default function Home() {
       <nav id="mobile" aria-label="Mobile navigation" />
       <dialog id="dialog" aria-label="LUGHA dialog" />
       <div id="toast" role="status" />
+      <div id="audio-status" className="audio-status" role="status" />
       <Script src="/app.mjs" type="module" strategy="afterInteractive" />
     </>
   );

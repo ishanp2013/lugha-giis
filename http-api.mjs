@@ -27,6 +27,7 @@ export async function requestJson(request){
  const res={setHeader:(key,value)=>responseHeaders.set(key,value)};
  try{
   const body=await api(req,res,url.pathname);
+  if(body instanceof Response)return body;
   return new Response(JSON.stringify(body),{headers:responseHeaders});
  }catch(error){
   const status=Number.isInteger(error.code)?error.code:500;
