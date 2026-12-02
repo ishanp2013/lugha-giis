@@ -4,6 +4,7 @@ export default function Home() {
   return (
     <>
       <a className="skip" href="#main">Skip to content</a>
+      <div id="brand-panel" />
       <aside id="sidebar" aria-label="Main navigation" />
       <div className="layout min-h-screen">
         <header id="topbar" />
@@ -22,6 +23,7 @@ export default function Home() {
       <dialog id="dialog" aria-label="LUGHA dialog" />
       <div id="toast" role="status" />
       <div id="audio-status" className="audio-status" role="status" />
+      <Script src="/nine-gems.mjs" type="module" strategy="afterInteractive" />
       <Script src="/app.mjs" type="module" strategy="afterInteractive" />
     </>
   );

@@ -50,6 +50,8 @@ export async function effectiveProfile(user){
  return {
   ...profile,
   level:levels.includes(record.learner_level)?record.learner_level:profile.level,
+  grade:typeof record.grade==='string'&&record.grade.trim()?record.grade.trim():profile.grade,
+  gradeLocked:typeof record.grade==='string'&&record.grade.trim().length>0,
   english:Math.max(profile.english,supports.largeText===true?120:100),
   arabic:Math.max(profile.arabic,supports.largeText===true?125:100),
   motion:profile.motion||supports.reducedMotion===true,

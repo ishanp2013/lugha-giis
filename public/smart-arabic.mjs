@@ -12,8 +12,8 @@ const phrases=tutorTopics.flatMap(topic=>[topic.opening,...topic.prompts.map(([,
 
 function guidedAnswer(message,inChallenge){
  const words=normalize(message);
- if(/\b(game|games|arcade)\b/.test(words))return {text:'Open Videos & Games and scroll below the lessons to find the Arcade.',link:['Explore the Arcade','#videos']};
- if(/\b(video|videos|watch|captions)\b/.test(words))return {text:'Open Videos & Games to watch Arabic lessons. You can read the transcript or change the playback speed.',link:['Browse videos','#videos']};
+ if(/\b(game|games|arcade)\b/.test(words))return {text:'Open Play Zone to find the Arcade and brain games.',link:['Explore the Arcade','#videos']};
+ if(/\b(video|videos|watch|captions)\b/.test(words))return {text:'Open Play Zone and choose Story Time to watch short Arabic stories. You can read the transcript or change the pace.',link:['Open Play Zone','#videos']};
  if(/\b(accessibility|bigger|larger|contrast|font|motion)\b/.test(words))return {text:'Open Settings to adjust your reading size, contrast and motion preferences.',link:['Open Settings','#settings']};
  if(/\b(progress|xp|gems|points|rewards)\b/.test(words))return {text:'My Progress shows lesson completions, XP and achievements. Sign in with your school account to keep your progress across devices.',link:['View My Progress','#progress']};
  if(/\b(sign in|login|password)\b/.test(words))return {text:'Choose your school role on the sign-in page. Use Forgot password if you need help accessing your account.',link:['School sign-in','#login/student']};

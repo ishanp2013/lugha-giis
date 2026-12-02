@@ -6,6 +6,8 @@ import { effectiveProfile, linkedChildren, classLearning, schoolSchema, seedScho
 import { cabinets } from './public/arcade-engine.mjs';
 import { arcadeSchema, arcadeService } from './arcade-service.mjs';
 import { query, one, run, batch, transact } from './database.mjs';
+import { WORLD_COUNT } from './public/quest-levels.mjs';
+import { socialSchema, streakCalc, friendsSummary, addFriend, removeFriend, nudgeFriend, searchStudents, sendFriendRequest, respondFriendRequest, cancelFriendRequest, pendingRequestCount, FREEZE_COST, MAX_FREEZES, GOALS } from './social.mjs';
 import {getPronunciation,listPronunciations,uploadPronunciation} from './pronunciation-storage.mjs';
 
 import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
@@ -33,7 +35,7 @@ export function initialize(){
  return ready;
 }
 async function seed(){
- const statements=[...(postgresEnabled()?[]:(schema+arcadeSchema+schoolSchema).split(';').map(x=>x.trim()).filter(Boolean)), ...starter.map(lesson=>({sql:'INSERT OR IGNORE INTO content VALUES(?,?)',args:[lesson.id,JSON.stringify(lesson)]}))];
+ const statements=[...(postgresEnabled()?[]:(schema+arcadeSchema+schoolSchema+socialSchema).split(';').map(x=>x.trim()).filter(Boolean)), ...starter.map(lesson=>({sql:'INSERT OR IGNORE INTO content VALUES(?,?)',args:[lesson.id,JSON.stringify(lesson)]}))];
  await batch(statements);
  if(!postgresEnabled())await seedSchoolDemo(defaults,passwordHash);
 }
@@ -49,6 +51,9 @@ const weekOf = time=>{
 };
 const defaults = {name:'Explorer',level:'Complete Beginner',goal:'Everyday Arabic',mode:'Normal',minutes:10,theme:'Light',avatar:'🦊',english:100,arabic:100,spacing:1.55,speed:.85,motion:false,audioInstructions:false,sound:false,onboarded:false,equipped:-1,leaderboard:false};
 const ranks = [0,150,400,800,1400,2200,3200,4500];
+const ttsCache=new Map();
+const GRADE_LIST=['KG','Grade 1','Grade 2','Grade 3','Grade 4','Grade 5','Grade 6','Grade 7','Grade 8','Grade 9','Grade 10','Grade 11','Grade 12'];
+const streakKinds=['lesson','boss','game','writing','video','revision','arcade'];
 const curriculum = async()=> (await query('SELECT data FROM content ORDER BY rowid')).map(row=>JSON.parse(row.data));
 function passwordHash(password,salt=id()) {return salt+':'+scryptSync(password,salt,64).toString('hex');}
 export async function setRole(email,role){
@@ -81,9 +86,10 @@ async function limit(key,max,ms){
 }
 function settings(body,current){
  const profile={...current};
- for(const [key,values] of Object.entries({mode:['Normal','Special','Dyslexia'],level:['Complete Beginner','Beginner','Intermediate','Advanced'],theme:['Light','Dark','Cream','High contrast'],avatar:['🦊','🌟','🌙','🐪','🌵'],minutes:[5,10,15,20]})) if(values.includes(body[key]))profile[key]=body[key];
- for(const key of ['motion','sound','audioInstructions','simplified','readingFont','leaderboard','onboarded'])if(typeof body[key]==='boolean')profile[key]=body[key];
+ for(const [key,values] of Object.entries({mode:['Normal','Special','Dyslexia'],level:['Complete Beginner','Beginner','Intermediate','Advanced'],theme:['Light','Dark','Cream','High contrast'],avatar:['🦊','🌟','🌙','🐪','🌵'],minutes:[5,10,15,20],dailyGoal:GOALS})) if(values.includes(body[key]))profile[key]=body[key];
+ for(const key of ['motion','sound','audioInstructions','simplified','readingFont','leaderboard','onboarded','discoverable'])if(typeof body[key]==='boolean')profile[key]=body[key];
  for(const [key,min,max] of [['english',85,145],['arabic',85,175],['spacing',1.3,2.3],['speed',.5,1.25],['videoSpeed',.5,1.5]])if(typeof body[key]==='number')profile[key]=Math.min(max,Math.max(min,body[key]));
+ if(GRADE_LIST.includes(body.grade)&&!profile.grade)profile.grade=body.grade;
  if(text(body.name,32))profile.name=text(body.name,32);
  if(text(body.goal,80))profile.goal=text(body.goal,80);
  if(typeof body.arabicVoice==='string')profile.arabicVoice=text(body.arabicVoice,240);
@@ -96,10 +102,11 @@ async function state(user){
  const activity=await query('SELECT * FROM activity WHERE uid=? ORDER BY at DESC',user.id);
  const completed=activity.filter(x=>x.kind==='lesson').map(x=>x.target);
  const bosses=activity.filter(x=>x.kind==='boss').map(x=>Number(x.target));
- const past=new Set(activity.filter(x=>['lesson','boss','game','writing','video','revision','arcade'].includes(x.kind)).map(x=>dayOf(x.at)));
- let streak=0,longest=0,counter=0,previous;
- for(const day of [...past].sort()){counter=previous && Date.parse(day)-Date.parse(previous)===86400000?counter+1:1;longest=Math.max(counter,longest);previous=day;}
- for(let offset=past.has(today())?0:-1;past.has(today(offset));offset--)streak++;
+ const past=new Set(activity.filter(x=>streakKinds.includes(x.kind)).map(x=>dayOf(x.at)));
+ const {streak,longest,frozen,left:freezes}=streakCalc(past,activity.filter(x=>x.kind==='freeze').map(x=>dayOf(x.at)));
+ const goalWeek=weekOf(Date.now()), savedGoal=JSON.parse(user.profile||'{}').dailyGoal;
+ const todayXp=activity.filter(x=>x.xp>0&&dayOf(x.at)===today()).reduce((sum,x)=>sum+x.xp,0);
+ const weekXp=activity.filter(x=>x.xp>0&&weekOf(x.at)===goalWeek).reduce((sum,x)=>sum+x.xp,0);
  const mastery=await query('SELECT word,hits,misses,due FROM mastery WHERE uid=?',user.id);
  const xp=activity.reduce((sum,x)=>sum+x.xp,0);
  const gems=activity.reduce((sum,x)=>sum+x.gems,0);
@@ -133,7 +140,7 @@ async function state(user){
  ];
  const week=weekOf(Date.now());
  const weeklyCount=activity.filter(x=>x.kind==='lesson'&&weekOf(x.at)===week).length;
- return {viewing:await query('SELECT lesson,slide,visited,completed_at FROM lesson_viewing WHERE uid=?',user.id),arcadeBests,weeklyCount,week,journeys:await query('SELECT lesson,score,accuracy,completed_at FROM learning_journeys WHERE uid=? AND completed_at IS NOT NULL ORDER BY completed_at DESC LIMIT 30',user.id),profile:await effectiveProfile(user),role:user.role,demo:!!user.demo||user.id.startsWith('demo-'),guest:!user.email,activity,completed,bosses,days:[...past],streak,longest,mastery,xp,gems,level,next:ranks[level+1]||null,base:ranks[level],achievements,inventory:(await query('SELECT item FROM inventory WHERE uid=?',user.id)).map(x=>x.item),study:await query('SELECT lesson,at FROM study WHERE uid=? ORDER BY at DESC',user.id),daily:activity.some(x=>x.key==='quest:'+today()),dailyCount:activity.filter(x=>x.kind==='lesson'&&dayOf(x.at)===today()).length,ai:!!process.env.GEMINI_API_KEY};
+ return {viewing:await query('SELECT lesson,slide,visited,completed_at FROM lesson_viewing WHERE uid=?',user.id),arcadeBests,weeklyCount,week,journeys:await query('SELECT lesson,score,accuracy,completed_at FROM learning_journeys WHERE uid=? AND completed_at IS NOT NULL ORDER BY completed_at DESC LIMIT 30',user.id),profile:await effectiveProfile(user),role:user.role,demo:!!user.demo||user.id.startsWith('demo-'),guest:!user.email,activity,completed,bosses,days:[...past],streak,longest,frozenDays:[...frozen],freezes,freezeCost:FREEZE_COST,maxFreezes:MAX_FREEZES,atRisk:streak>0&&!past.has(today()),today:today(),friendRequests:user.email&&user.role==='student'?await pendingRequestCount(user.id):0,todayXp,weekXp,dailyGoal:GOALS.includes(savedGoal)?savedGoal:20,mastery,xp,gems,level,next:ranks[level+1]||null,base:ranks[level],achievements,inventory:(await query('SELECT item FROM inventory WHERE uid=?',user.id)).map(x=>x.item),study:await query('SELECT lesson,at FROM study WHERE uid=? ORDER BY at DESC',user.id),daily:activity.some(x=>x.key==='quest:'+today()),dailyCount:activity.filter(x=>x.kind==='lesson'&&dayOf(x.at)===today()).length,ai:!!(process.env.GEMINI_API_KEY||process.env.OPENROUTER_API_KEY)};
 }
 async function openWorld(uid,index){
  return index===0||!!(await one('SELECT 1 FROM activity WHERE uid=? AND key=?',uid,'boss:'+(index-1)));
@@ -144,34 +151,38 @@ const shuffle = list=>{
  return result;
 };
 const strip = value=>value.normalize('NFC').replace(/[\u064B-\u065F\u0670]/g,'');
-function question(item,pool,type='meaning',size=4){
+function question(item,pool,type='meaning',size=4,near=[]){
  const key=type==='arabic'||type==='listen'?'ar':'en';
- const options=shuffle([item[key],...shuffle([...new Set(pool.map(x=>x[key]).filter(x=>x!==item[key]))]).slice(0,size-1)]);
+ // wrong answers come from the same world first (so a letter is never offered next to "Elevator"), then from everything
+ const close=[...new Set(near.map(x=>x[key]).filter(x=>x!==item[key]))];
+ const far=[...new Set(pool.map(x=>x[key]).filter(x=>x!==item[key]&&!close.includes(x)))];
+ const options=shuffle([item[key],...[...shuffle(close),...shuffle(far)].slice(0,size-1)]);
  return {type,item:item.id,prompt:type==='listen'?'Listen and choose the matching Arabic.':type==='arabic'?item.en:item.ar,ar:type==='meaning',audio:type==='listen'?item.ar:null,options,answer:item[key],explanation:item.ar+' · '+item.en+' · '+item.say};
 }
 async function makeQuestions(kind,target,user,difficulty,visual=false){
  const list=await curriculum(),pool=list.flatMap(x=>x.items), size=difficulty==='Gentle'?3:difficulty==='Challenge'?5:4;
+ const worldOf=new Map(list.flatMap(l=>l.items.map(i=>[i.id,l.world]))), nearOf=item=>list.filter(l=>l.world===worldOf.get(item.id)).flatMap(l=>l.items);
  const unlocked = new Set([0,...(await query("SELECT target FROM activity WHERE uid=? AND kind='boss'",user.id)).map(row=>Number(row.target)+1)]);
  const accessible=list.filter(x=>unlocked.has(x.world)).flatMap(x=>x.items);
  if(kind==='placement'&&target==='quiz'){
   const sample=[list[0]?.items[0],list.find(x=>x.world===1)?.items[0],list.find(x=>x.world===2)?.items[0],list.find(x=>x.world===3)?.items[0],list.find(x=>x.world===4)?.items[0],list.find(x=>x.world===7)?.items[0]].filter(Boolean);
-  return sample.map(x=>question(x,pool,'meaning',4));
+  return sample.map(x=>question(x,pool,'meaning',4,nearOf(x)));
  }
  if(kind==='lesson'){
   const lesson=list.find(x=>x.id===target);
   if(!lesson||!(await openWorld(user.id,lesson.world)))fail(403,'Finish the previous world to unlock this lesson.');
   await run('INSERT INTO study VALUES(?,?,?) ON CONFLICT(uid,lesson) DO UPDATE SET at=excluded.at',user.id,target,new Date().toISOString());
-  return lesson.items.map(x=>question(x,pool,'meaning',size));
+  return lesson.items.map(x=>question(x,pool,'meaning',size,nearOf(x)));
  }
  if(kind==='boss'){
   const world=Number(target);
   const subset=list.filter(x=>x.world===world);
   if(String(world)!==target||!worlds[world]||!unlocked.has(world)||!subset.length||(await query("SELECT target FROM activity WHERE uid=? AND kind='lesson'",user.id)).filter(row=>subset.some(lesson=>lesson.id===row.target)).length!==subset.length)fail(403,'Complete all lessons in this world first.');
-  return shuffle(subset.flatMap(x=>x.items)).slice(0,8).map((x,i)=>question(x,pool,i%2?'arabic':'meaning',size));
+  return shuffle(subset.flatMap(x=>x.items)).slice(0,8).map((x,i)=>question(x,pool,i%2?'arabic':'meaning',size,nearOf(x)));
  }
  if(kind==='revision'&&target==='today'){
   const due=await query('SELECT word FROM mastery WHERE uid=? ORDER BY due<=? DESC, misses DESC, due LIMIT 6',user.id,Date.now());
-  return (due.length?due.map(x=>pool.find(y=>y.id===x.word)).filter(Boolean):accessible.slice(0,4)).map(x=>question(x,pool,'meaning',size));
+  return (due.length?due.map(x=>pool.find(y=>y.id===x.word)).filter(Boolean):accessible.slice(0,4)).map(x=>question(x,pool,'meaning',size,nearOf(x)));
  }
  if(kind==='writing'){
   const item=pool.find(x=>x.id===target);
@@ -181,7 +192,7 @@ async function makeQuestions(kind,target,user,difficulty,visual=false){
  if(kind==='video'){
   const lesson=list.find(x=>x.id===target);
   if(!lesson)fail(404,'Video lesson unavailable.');
-  return lesson.items.slice(0,2).map(x=>question(x,pool,'meaning',size));
+  return lesson.items.slice(0,2).map(x=>question(x,pool,'meaning',size,nearOf(x)));
  }
  const index=Number(target);
  if(kind!=='game'||String(index)!==target||!games[index]||index===11)fail(404,'Choose a world challenge from the adventure map.');
@@ -227,7 +238,7 @@ async function submit(user,body){
   }
   if(!correct){
    await run('UPDATE attempts SET misses=misses+1 WHERE id=?',attempt.id);
-   return {correct};
+   return {correct,explanation:q.explanation};
   }
   if(q.item&&q.type!=='trace')await award(user.id,'answer:'+attempt.kind+':'+attempt.target+':'+q.item,'answer',q.item,10,0);
   const position=attempt.position+1;
@@ -282,6 +293,7 @@ export async function api(req,res,path){
   if(path==='/api/state')return user?state(user):null;
   if(path==='/api/content')return curriculum();
   if(!user)fail(401,'Sign in to continue.');
+  if(path==='/api/friends'){if(user.role!=='student'||!user.email)fail(403,'Sign in as a student to use friends.');return friendsSummary(user,{streakKinds});}
   if(path==='/api/pronunciations')return postgresEnabled()?listPronunciations(user):[];
   if(path.startsWith('/api/pronunciations/')&&postgresEnabled())return getPronunciation(user,path.slice('/api/pronunciations/'.length),fail);
   if(path==='/api/classrooms'&&user.role==='teacher')return query('SELECT id,name,visible FROM classrooms WHERE teacher=?',user.id);
@@ -386,6 +398,26 @@ export async function api(req,res,path){
   res.setHeader('Set-Cookie','lugha=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'+((process.env.LUGHA_HTTPS==='1'||process.env.VERCEL)?'; Secure':''));
   return null;
  }
+ if(path==='/api/tts'){
+  if(!user)fail(401,'Sign in or continue as a guest first.');
+  const phrase=text(body.text,200);
+  const lang=body.lang==='en'?'en':'ar';
+  if(!phrase||(lang==='ar'?!/[\u0600-\u06FF]/.test(phrase):!/^[\p{L}\p{N}\s.,'’“”"!?():;\-–—×&]+$/u.test(phrase)||!/[A-Za-z]/.test(phrase)))fail(400,lang==='ar'?'Send Arabic text to read aloud.':'Send English text to read aloud.');
+  await limit('tts:'+user.id,60,60000);
+  const cacheKey=lang+':'+phrase;
+  let audio=ttsCache.get(cacheKey);
+  if(!audio){
+   let upstream;
+   try{
+    upstream=await fetch('https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl='+lang+'&q='+encodeURIComponent(phrase),{headers:{'User-Agent':'Mozilla/5.0 (compatible; LUGHA)'},signal:AbortSignal.timeout(8000)});
+   }catch{fail(502,'Arabic audio is unavailable right now.');}
+   if(!upstream.ok||!(upstream.headers.get('content-type')||'').startsWith('audio'))fail(502,'Arabic audio is unavailable right now.');
+   audio=Buffer.from(await upstream.arrayBuffer());
+   if(ttsCache.size>=300)ttsCache.delete(ttsCache.keys().next().value);
+   ttsCache.set(cacheKey,audio);
+  }
+  return new Response(audio,{headers:{'Content-Type':'audio/mpeg','Cache-Control':'private, max-age=86400'}});
+ }
  if(path==='/api/settings'){
   await run('UPDATE users SET profile=? WHERE id=?',JSON.stringify(settings(body,JSON.parse(user.profile))),user.id);
   return state(await one('SELECT * FROM users WHERE id=?',user.id));
@@ -453,6 +485,37 @@ export async function api(req,res,path){
   await limit('answer:'+user.id,180,60000);
   return submit(user,body);
  }
+ if(path==='/api/adventure/complete'){
+  if(!user)fail(401,'Sign in or continue as a guest first.');
+  await limit('adventure:'+user.id,20,60000);
+  const level=body.level;
+  if(!Number.isInteger(level)||level<0||level>=WORLD_COUNT)fail(400,'Unknown adventure level.');
+  const stars=Math.min(3,Math.max(1,Number.parseInt(body.stars,10)||1)),gems=Math.min(40,Math.max(0,Number.parseInt(body.gems,10)||0));
+  // one reward per level per day; it counts as a learning activity for the streak
+  const earned=await award(user.id,'adventure:'+level+':'+today(),'arcade','adventure:'+level,30+15*stars,Math.min(10,Math.floor(gems/4)),stars*33);
+  return {earned,state:await state(await one('SELECT * FROM users WHERE id=?',user.id))};
+ }
+ if(path.startsWith('/api/friends/')||path==='/api/streak/freeze'){
+  if(user?.role!=='student'||!user.email)fail(403,'Sign in as a student to use this.');
+  await limit('social:'+user.id,30,60000);
+  if(path==='/api/streak/freeze')return transact(async()=>{
+   const current=await state(user);
+   if(current.freezes>=MAX_FREEZES)fail(400,'You already have the maximum number of streak freezes.');
+   if(current.gems<FREEZE_COST)fail(400,'You need '+FREEZE_COST+' gems to buy a streak freeze.');
+   await award(user.id,'freeze:'+id(),'freeze','streak',0,-FREEZE_COST);
+   return state(await one('SELECT * FROM users WHERE id=?',user.id));
+  });
+  if(path==='/api/friends/search'){await limit('search:'+user.id,40,60000);return searchStudents(user,body.q,{streakKinds},fail);}
+  if(path==='/api/friends/add')await addFriend(user,body.code,fail);
+  else if(path==='/api/friends/request')await sendFriendRequest(user,body.friend,fail);
+  else if(path==='/api/friends/accept')await respondFriendRequest(user,body.friend,true,fail);
+  else if(path==='/api/friends/decline')await respondFriendRequest(user,body.friend,false,fail);
+  else if(path==='/api/friends/cancel')await cancelFriendRequest(user,body.friend,fail);
+  else if(path==='/api/friends/remove')await removeFriend(user,body.friend,fail);
+  else if(path==='/api/friends/nudge')await nudgeFriend(user,body.friend,fail);
+  else fail(404,'Page unavailable.');
+  return friendsSummary(user,{streakKinds});
+ }
  if(path==='/api/shop')return transact(async()=>{
   const item=body.item;
   if(!Number.isInteger(item)||!cosmetics[item])fail(404,'Item unavailable.');
@@ -465,7 +528,7 @@ export async function api(req,res,path){
   return state(await one('SELECT * FROM users WHERE id=?',user.id));
  });
  if(path==='/api/tutor'){
-  if(!process.env.GEMINI_API_KEY)fail(503,'Layla needs a Gemini key. Guided Practice is available now.');
+  if(!process.env.GEMINI_API_KEY&&!process.env.OPENROUTER_API_KEY)fail(503,'Layla needs an OpenRouter or Gemini key. Guided Practice is available now.');
   if(user.role!=='student'||user.email===null)fail(403,'Sign in as a student to use Layla.');
   await limit('ai:'+user.id,8,60000);
   const history=Array.isArray(body.history)?body.history.slice(-10):[];
@@ -474,9 +537,21 @@ export async function api(req,res,path){
   const profile=await effectiveProfile(user), model=process.env.GEMINI_MODEL||'gemini-3.5-flash-lite';
   if(!/^[\w.-]+$/.test(model))fail(503,'The tutor model is configured incorrectly.');
   const smartArabic=body.assistant==='smartarabic';
-  const instruction='You are '+(smartArabic?'SmartArabic':'Layla')+', an age-appropriate Modern Standard Arabic tutor. Only discuss learning Arabic. Never ask for identifying information or repeat sensitive information. Explain gently in short steps, one question at a time. Include diacritics in Arabic and plain English explanations. Proficiency: '+profile.level+'. '+(profile.simplified?'Use plain words and one instruction per reply. ':'Use short, friendly explanations. ')+(smartArabic?'Use original examples. Do not provide answers or hints to active LUGHA games or quizzes.':'Offer a short written example. Scenario: '+(tutorTopics[Number(body.topic)]?.title||scenes[Number(body.scene)]?.[0]||scenes[0][0])+'.');
+  const instruction='You are '+(smartArabic?'SmartArabic':'Layla')+', an age-appropriate Modern Standard Arabic tutor. Only discuss learning Arabic. Never ask for identifying information or repeat sensitive information. Explain gently in short steps, one question at a time. Always answer in BOTH English and Arabic: write the English explanation in reply, and always fill arabic with the Arabic version (with diacritics), plus transliteration and translation. Include diacritics in Arabic and plain English explanations. Proficiency: '+profile.level+'. '+(profile.simplified?'Use plain words and one instruction per reply. ':'Use short, friendly explanations. ')+(smartArabic?'Use original examples. Do not provide answers or hints to active LUGHA games or quizzes.':'Offer a short written example. Scenario: '+(tutorTopics[Number(body.topic)]?.title||scenes[Number(body.scene)]?.[0]||scenes[0][0])+'.');
   let response;
-  try{
+  if(process.env.OPENROUTER_API_KEY){
+   const orModel=process.env.OPENROUTER_MODEL||'google/gemini-2.5-flash-lite';
+   if(!/^[\w.:\/-]+$/.test(orModel))fail(503,'The tutor model is configured incorrectly.');
+   let r;
+   try{
+    r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+process.env.OPENROUTER_API_KEY},signal:AbortSignal.timeout(30000),body:JSON.stringify({model:orModel,max_tokens:650,response_format:{type:'json_object'},messages:[{role:'system',content:instruction+' Respond ONLY with a JSON object with keys: reply (string, English explanation), arabic (string, REQUIRED, Arabic with diacritics), transliteration (string, REQUIRED), translation (string, REQUIRED).'},...contents.map(c=>({role:c.role==='model'?'assistant':'user',content:c.parts[0].text}))]})});
+   }catch{fail(502,'Layla could not connect. Guided Practice is still available.');}
+   if(!r.ok)fail(502,r.status===429?'Layla has reached its service quota. Try again later.':'Layla is unavailable. Check the server model and key.');
+   const orReply=(await r.json()).choices?.[0]?.message?.content;
+   if(!orReply)fail(502,'Layla could not respond to that message. Try a different Arabic question.');
+   response={ok:true,json:async()=>({candidates:[{content:{parts:[{text:orReply}]}}]})};
+  }
+  if(!response)try{
    response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':process.env.GEMINI_API_KEY},signal:AbortSignal.timeout(20000),body:JSON.stringify({contents,systemInstruction:{parts:[{text:instruction}]},generationConfig:{maxOutputTokens:650,responseMimeType:'application/json',responseSchema:{type:'OBJECT',properties:{reply:{type:'STRING'},arabic:{type:'STRING'},transliteration:{type:'STRING'},translation:{type:'STRING'}},required:['reply']}}})});
   }catch{fail(502,'Layla could not connect. Guided Practice is still available.');}
   if(!response.ok)fail(502,response.status===429?'Layla has reached its service quota. Try again later.':'Layla is unavailable. Check the server model and key.');
@@ -565,6 +640,15 @@ export async function api(req,res,path){
   if(user.role!=='admin')fail(403,'Administrator access required.');
   if(!postgresEnabled())fail(503,'Connect Supabase to manage school accounts.');
   return manageSchool(user,body,defaults,fail);
+ }
+ if(path==='/api/admin/grade'){
+  if(user.role!=='admin')fail(403,'Administrator permissions required.');
+  const email=text(body.email,254).toLowerCase();
+  if(!GRADE_LIST.includes(body.grade))fail(400,'Choose a grade from KG to Grade 12.');
+  const target=email?await one('SELECT * FROM users WHERE email=? AND role=?',email,'student'):null;
+  if(!target)fail(404,'No student account has that email.');
+  await run('UPDATE users SET profile=? WHERE id=?',JSON.stringify({...JSON.parse(target.profile),grade:body.grade}),target.id);
+  return {saved:true};
  }
  if(path==='/api/admin/lesson'){
   if(user.role!=='admin')fail(403,'Administrator permissions required.');

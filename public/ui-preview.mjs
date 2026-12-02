@@ -5,15 +5,22 @@ const previewState={
  profile:{name:'Explorer',level:'Complete Beginner',goal:'Everyday Arabic',mode:'Normal',minutes:10,theme:'Light',avatar:'🦊',english:100,arabic:100,spacing:1.55,speed:.85,motion:false,audioInstructions:false,sound:false,onboarded:true,equipped:-1,leaderboard:false},
  role:'student',guest:true,ai:false,xp:0,gems:0,level:0,base:0,next:150,streak:0,longest:0,
  daily:false,dailyCount:0,weeklyCount:0,days:[],mastery:[],activity:[],completed:[],bosses:[],
- achievements:[],inventory:[],study:[],arcadeBests:[]
+ achievements:[],inventory:[],study:[],arcadeBests:[],
+ frozenDays:[],freezes:0,freezeCost:50,maxFreezes:2,atRisk:false,todayXp:0,weekXp:0,dailyGoal:20,friendRequests:0
 };
 const mix=list=>list.map(value=>({value,order:Math.random()})).sort((a,b)=>a.order-b.order).map(x=>x.value);
 const publicQuestion=({answer,...question})=>question;
 
 export function createPreview(demo,role='student'){
  const current=structuredClone(previewState);
+ const lessonRuns=new Map();
+ const RANKS=[0,150,400,800,1400,2200,3200,4500];
+ const exposeQuestion=({answer,explanation,...question})=>question;
+ const addXp=(xp,gems=0)=>{current.xp+=xp;current.gems+=gems;current.level=RANKS.findLastIndex(value=>current.xp>=value);current.base=RANKS[current.level];current.next=RANKS[current.level+1]??null;current.todayXp+=xp;current.weekXp+=xp;const day=current.today;current.days=[...new Set([...current.days,day])];current.streak=Math.max(current.streak,1);current.longest=Math.max(current.longest,current.streak);};
+ current.today=new Date().toLocaleDateString('en-CA');
  if(demo){
   Object.assign(current,{demo:true,guest:false,role});
+  if(role==='student'){current.profile.grade='Grade 5';current.profile.gradeLocked=true;}   // like a school account: the grade is fixed
   current.profile.name=role==='student'?'Aarav Sudhir':'Demo '+role[0].toUpperCase()+role.slice(1);
  }
  let run,listening;
@@ -71,7 +78,13 @@ export function createPreview(demo,role='student'){
      if(path==='classroom/visibility'){room.visible=Number(Boolean(body.visible));return {saved:true};}
     }
    }
-   if(path==='settings'){Object.assign(current.profile,body);return current;}
+   if(path==='settings'){
+    const {dailyGoal,grade,...profile}=body;
+    Object.assign(current.profile,profile);
+    if(grade&&!current.profile.grade&&!current.profile.gradeLocked)current.profile.grade=grade;
+    if([10,20,30,50].includes(dailyGoal))current.dailyGoal=dailyGoal;
+    return current;
+   }
    if(path==='assignments'||path==='classroom-rankings')return [];
    if(path==='study'){
     current.study=[{lesson:body.lesson,at:new Date().toISOString()},...current.study.filter(x=>x.lesson!==body.lesson)];
@@ -133,6 +146,47 @@ export function createPreview(demo,role='student'){
     current.arcadeBests=[...current.arcadeBests.filter(x=>x.game!==game),best];
     if(demo)current.activity=[{kind:'arcade',target:game,at:new Date().toISOString()},...current.activity].slice(0,30);
     return {correct,done:true,position,turn,combo,score,accuracy,best,earned:false,state:current};
+   }
+   if(path==='attempt'&&body.kind==='lesson'){
+    const lesson=lessons.find(item=>item.id===body.target);
+    if(!lesson)throw Error('That lesson does not exist.');
+    const all=lessons.flatMap(item=>item.items),near=lessons.filter(item=>item.world===lesson.world).flatMap(item=>item.items);
+    const count=body.difficulty==='Gentle'?3:body.difficulty==='Challenge'?5:4;
+    const questions=lesson.items.map(item=>{
+     const close=[...new Set(near.map(word=>word.en).filter(value=>value!==item.en))];
+     const far=[...new Set(all.map(word=>word.en).filter(value=>value!==item.en&&!close.includes(value)))];
+     return {type:'meaning',item:item.id,prompt:item.ar,ar:true,answer:item.en,explanation:item.ar+' · '+item.en+' · '+item.say,options:mix([item.en,...[...mix(close),...mix(far)].slice(0,count-1)])};
+    });
+    const run={id:crypto.randomUUID(),lesson,questions,position:0,misses:0};
+    lessonRuns.set(run.id,run);
+    return {id:run.id,total:questions.length,position:0,next:exposeQuestion(questions[0])};
+   }
+   if(path==='answer'&&lessonRuns.has(body.id)){
+    const run=lessonRuns.get(body.id);
+    if(run.position!==body.position)throw Error('This question has already advanced.');
+    const question=run.questions[run.position];
+    if(body.answer!==question.answer){run.misses++;return {correct:false,explanation:question.explanation};}
+    run.position++;
+    if(run.position<run.questions.length)return {correct:true,position:run.position,next:exposeQuestion(run.questions[run.position])};
+    lessonRuns.delete(run.id);
+    const score=Math.round(100*run.questions.length/(run.questions.length+run.misses)),first=!current.completed.includes(run.lesson.id);
+    if(first){
+     current.completed=[...current.completed,run.lesson.id];
+     addXp(50,5);
+     current.activity=[{kind:'lesson',target:run.lesson.id,at:new Date().toISOString(),score,xp:50,gems:5},...current.activity].slice(0,60);
+    }
+    return {correct:true,finished:true,score,earned:first,state:current};
+   }
+   if(path==='adventure/complete'){
+    const stars=Math.min(3,Math.max(1,Number.parseInt(body.stars,10)||1));
+    addXp(30+15*stars,0);
+    return {earned:true,state:current};
+   }
+   if(path==='streak/freeze'){
+    if(current.gems<current.freezeCost)throw Error('You need '+current.freezeCost+' gems to buy a streak freeze.');
+    if(current.freezes>=current.maxFreezes)throw Error('You already have the maximum number of streak freezes.');
+    current.gems-=current.freezeCost;current.freezes++;
+    return current;
    }
    throw Error('This feature needs a connected database. You can play the Arcade or browse lessons in this preview.');
   }

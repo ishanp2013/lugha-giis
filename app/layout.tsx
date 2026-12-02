@@ -14,5 +14,5 @@ export const metadata: Metadata = {
 };
 
 export default function Layout({ children }: { children: ReactNode }) {
-  return <html lang="en"><body><link rel="stylesheet" href="/style.css" precedence="base" />{children}</body></html>;
+  return <html lang="en"><body suppressHydrationWarning><link rel="stylesheet" href="/style.css" precedence="base" />{children}</body></html>;
 }

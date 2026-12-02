@@ -102,13 +102,21 @@ test('learning, account persistence and access control',async t=>{
  await user('register',credentials);
  await user('settings',{mode:'Normal'});
  await user('settings',{mode:'Dyslexia',arabic:130,motion:true});
+ // grade lock: a grade can be chosen once, then only an administrator changes it
+ assert.equal((await user('settings',{grade:'Grade 6'})).profile.grade,'Grade 6');
+ assert.equal((await user('settings',{grade:'Grade 2'})).profile.grade,'Grade 6','the grade cannot be switched after it is set');
  const history=await user('study',{lesson:'l0'});
  assert.equal(history.study[0].lesson,'l0');
  await user('attempt',{kind:'lesson',target:'l7'},403);
  await user('attempt',{kind:'boss',target:'0'},403);
  const check=await user('attempt',{kind:'lesson',target:'l0'});
  const retry=await user('answer',{id:check.id,position:0,answer:'An incorrect answer'});
- assert.deepEqual(retry,{correct:false});
+ assert.equal(retry.correct,false);
+ assert.match(retry.explanation,/Alif/,'a wrong answer comes back with an explanation of the word');
+ assert.deepEqual(Object.keys(retry).sort(),['correct','explanation'],'a wrong answer must not advance or leak extra state');
+ // wrong answers are drawn from the same world first, so a letter is never offered next to unrelated vocabulary
+ const letters=['Alif','Bāʾ','Tāʾ','Thāʾ','Jīm','Ḥāʾ','Khāʾ','Dāl','Dhāl','Rāʾ','Zāy','Sīn','Shīn','Ṣād','Ḍād','Ṭāʾ','Ẓāʾ','ʿAyn','Ghayn','Fāʾ','Qāf','Kāf','Lām','Mīm','Nūn','Hāʾ','Wāw','Yāʾ'];
+ assert.ok(check.next.options.every(option=>letters.includes(option)),'letter questions offer letter names: '+check.next.options.join(', '));
  const listeningText=await user('attempt',{kind:'game',target:'4',visual:true});
  assert.equal(listeningText.next.type,'arabic');
  assert.equal(listeningText.next.audio,null);
