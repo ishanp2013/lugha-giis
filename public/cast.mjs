@@ -64,11 +64,11 @@ export function hudhud(mood = 'idle', size = 120) {
 
 /** Personality: how each character talks. `pitch` makes each voice sound different. */
 export const PERSONA = {
- noor: { name: 'Noor', pitch: 1.12, praise: ['Great job!', 'Yes! You got it!', 'Perfect!', 'Nice one!', 'Brilliant!', 'You’re on fire!', 'Well done!'], giggle: ['Hehe, that tickles!', 'Squeak! Hello!', 'Ready for more?'] },
- owl: { name: 'Layla', pitch: 1.0, praise: ['Excellent thinking!', 'Exactly right!'], giggle: ['Hoo! Eyes on the lesson!', 'Hoot hoot, keep going!'] },
- camel: { name: 'Jamal', pitch: 0.7, praise: ['Smooth as the dunes!', 'Humpty-hooray!', 'You’re a star!', 'That was camel-tastic!'], giggle: ['Hehe, hump day!', 'Careful, I’m ticklish!', 'Mmm, nap time? Just kidding!'] },
- falcon: { name: 'Saqr', pitch: 1.3, praise: ['Fast and fierce!', 'Sharp eyes!', 'Soaring high!', 'Right on target!'], giggle: ['Hey, watch the feathers!', 'Ha! You’re quick!', 'Let’s race!'] },
- hoopoe: { name: 'Hudhud', pitch: 1.5, praise: ['Tweet-tastic!', 'Chirp chirp, correct!', 'What a clever one!', 'Sing it out!'], giggle: ['Tweet! Tickles!', 'Hee hee, chirp!', 'Fun fact: I love fun facts!'] }
+ noor: { name: 'Noor', voice: { gender: 'f', slot: 0 }, pitch: 1.1, praise: ['Great job!', 'Yes! You got it!', 'Perfect!', 'Nice one!', 'Brilliant!', 'You’re on fire!', 'Well done!'], giggle: ['Hehe, that tickles!', 'Squeak! Hello!', 'Ready for more?'] },
+ owl: { name: 'Layla', voice: { gender: 'f', slot: 1 }, pitch: 0.95, praise: ['Excellent thinking!', 'Exactly right!'], giggle: ['Hoo! Eyes on the lesson!', 'Hoot hoot, keep going!'] },
+ camel: { name: 'Jamal', voice: { gender: 'm', slot: 0 }, pitch: 0.82, praise: ['Smooth as the dunes!', 'Humpty-hooray!', 'You’re a star!', 'That was camel-tastic!'], giggle: ['Hehe, hump day!', 'Careful, I’m ticklish!', 'Mmm, nap time? Just kidding!'] },
+ falcon: { name: 'Saqr', voice: { gender: 'm', slot: 1 }, pitch: 1.12, praise: ['Fast and fierce!', 'Sharp eyes!', 'Soaring high!', 'Right on target!'], giggle: ['Hey, watch the feathers!', 'Ha! You’re quick!', 'Let’s race!'] },
+ hoopoe: { name: 'Hudhud', voice: { gender: 'f', slot: 2 }, pitch: 1.3, praise: ['Tweet-tastic!', 'Chirp chirp, correct!', 'What a clever one!', 'Sing it out!'], giggle: ['Tweet! Tickles!', 'Hee hee, chirp!', 'Fun fact: I love fun facts!'] }
 };
 
 /** True and kid-friendly fun facts about Arabic and the UAE, shown between words. */

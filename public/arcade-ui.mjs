@@ -1,302 +1,269 @@
 import { arcadeBoard, arcadeStep, cabinets, width, height } from './arcade-engine.mjs';
+import { drawScene, pill, W, H, T, OPT } from './arcade-art.mjs';
 
-const tile=44;
-const ident='ABCD';
-const logicalWidth=width*tile,logicalHeight=height*tile;
-const keyboard={ArrowUp:'n',ArrowDown:'s',ArrowLeft:'w',ArrowRight:'e',w:'n',a:'w',s:'s',d:'e',' ':'x'};
-const center=point=>point.map(n=>n*tile+tile/2);
+/* The rules come from arcade-engine.mjs and are re-checked by the server. This file is how the games FEEL: a calm pace
+   with a speed switch, smooth movement between steps, a 3-2-1 start, sound, sparks and a little screen shake. */
 
-const themes={
- maze:['#1e3442','#101c25','#698892'],
- dash:['#917453','#533c2a','#eac286'],
- invaders:['#162b52','#100f29','#859cef'],
- snake:['#3d5d44','#1d322a','#99bb79'],
- blocks:['#374959','#202b36','#80a3b5'],
- cross:['#526049','#363e39','#b7bf8c'],
- ninja:['#5b4549','#262337','#db9e86'],
- launch:['#4f5876','#282e42','#a3b4dc'],
- quest:['#5e704c','#263c32','#abc376'],
- race:['#4f5761','#252b34','#d1dbda']
+const ident = 'ABCD';
+const keyboard = { ArrowUp: 'n', ArrowDown: 's', ArrowLeft: 'w', ArrowRight: 'e', w: 'n', a: 'w', s: 's', d: 'e', ' ': 'x' };
+const DIRS = ['n', 'e', 's', 'w'];
+const SPEEDS = { relaxed: ['🐢 Relaxed', 1.4], normal: ['🚶 Normal', 1], fast: ['🏃 Fast', .75] };
+const SPEED_KEY = 'lugha-arcade-speed', SOUND_KEY = 'lugha-arcade-sound';
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = f => f < .5 ? 2 * f * f : 1 - Math.pow(-2 * f + 2, 2) / 2;
+const same = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
+const lerpPt = (a, b, f) => { if (!b) return a; if (!a) return b; const dx = b[0] - a[0], dy = b[1] - a[1]; return Math.abs(dx) > 3 || Math.abs(dy) > 3 ? b : [a[0] + dx * f, a[1] + dy * f]; };
+const lerpList = (a, b, f) => (b || []).map((p, i) => a?.[i] ? lerpPt(a[i], p, f) : p);
+const snap = b => ({ p: b.player.slice(), t: b.targets.map(x => x.slice()), h: (b.hazards || []).map(x => x.slice()), r: b.rival ? b.rival.slice() : null, pr: b.projectile ? b.projectile.slice() : null, tr: b.trail.map(x => x.slice()), en: b.enemy ? b.enemy.slice() : null });
+const store = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
+const put = (k, v) => { try { localStorage.setItem(k, v); } catch { /* optional */ } };
+
+/* ---------- sound ---------- */
+let actx = null;
+const soundOn = () => store(SOUND_KEY, 'on') !== 'off';
+function tone(freq, dur, type = 'sine', vol = .06, slide = 0, delay = 0) {
+ if (!soundOn()) return;
+ try {
+  const A = window.AudioContext || window.webkitAudioContext; if (!A) return;
+  actx = actx || new A(); if (actx.state === 'suspended') void actx.resume();
+  const t = actx.currentTime + delay, o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t); if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + dur + .02);
+ } catch { /* sound is a nicety */ }
+}
+const sfx = {
+ pip: () => tone(880, .05, 'square', .02), collect: () => { tone(660, .09, 'triangle', .07); tone(990, .13, 'triangle', .07, 0, .08); },
+ bump: () => tone(170, .24, 'sawtooth', .08, -100), right: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, .18, 'triangle', .07, 0, i * .08)),
+ wrong: () => { tone(300, .2, 'square', .05, -120); tone(220, .28, 'square', .05, -100, .18); }, tick: () => tone(520, .09, 'sine', .06),
+ go: () => tone(880, .25, 'triangle', .09), fire: () => tone(900, .14, 'sawtooth', .035, -600), jump: () => tone(380, .16, 'sine', .06, 320),
+ shield: () => { tone(500, .12, 'triangle', .06); tone(800, .2, 'triangle', .06, 0, .1); }
 };
-function gradient(ctx,x,y,x2,y2,from,to){
- const result=ctx.createLinearGradient(x,y,x2,y2);
- result.addColorStop(0,from);result.addColorStop(1,to);
- return result;
-}
-function slab(ctx,x,y,w,h,r,fill){
- ctx.fillStyle=fill;
- ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fill();
-}
-function glow(ctx,x,y,r,inner,outer){
- const light=ctx.createRadialGradient(x-r*.24,y-r*.33,1,x,y,r);
- light.addColorStop(0,inner);light.addColorStop(1,outer);
- ctx.fillStyle=light;
- ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
-}
-function shadow(ctx,x,y,w){
- ctx.fillStyle='#060c1570';
- ctx.beginPath();ctx.ellipse(x,y+8,w,w*.35,0,0,Math.PI*2);ctx.fill();
-}
-function scenery(board,ctx,soft){
- const [near,far,accent]=soft?['#cee1ec','#a7c4d6','#ecf9ff']:themes[board.game]||themes.maze;
- ctx.fillStyle=gradient(ctx,0,0,logicalWidth,logicalHeight,near,far);
- ctx.fillRect(0,0,logicalWidth,logicalHeight);
- if(board.game==='race'||board.game==='cross'||board.game==='dash'){
-  const vertical=board.game!=='cross';
-  ctx.fillStyle=soft?'#8fa9bb':'#2d343b';
-  if(vertical)ctx.fillRect(57,0,logicalWidth-114,logicalHeight);
-  else ctx.fillRect(0,54,logicalWidth,logicalHeight-108);
-  ctx.strokeStyle=soft?'#ddebf1':'#e3dbc6';
-  ctx.lineWidth=2;
-  ctx.setLineDash([11,13]);
-  ctx.beginPath();
-  for(const lane of [1,2]){
-   const x=57+(logicalWidth-114)*lane/3,y=54+(logicalHeight-108)*lane/3;
-   if(vertical){ctx.moveTo(x,0);ctx.lineTo(x,logicalHeight);}
-   else{ctx.moveTo(0,y);ctx.lineTo(logicalWidth,y);}
+
+export function mountArcade(root, { gameRun, profile, api, speak, onFinish, notify }) {
+ const canvas = root.querySelector('#arcade-canvas');
+ if (!canvas || !gameRun.next) return () => {};
+ const { config } = gameRun, game = config.game, maze = game === 'maze';
+ const calm = Boolean(profile.motion);                       // reduced motion: no tweening, shake or sparks
+ const gentle = profile.mode !== 'Normal' ? 1.25 : 1;        // supportive modes get a calmer pace too
+ const base = maze || game === 'snake' ? [400, 340, 290, 250] : [560, 480, 410, 350];
+ let speed = Object.hasOwn(SPEEDS, store(SPEED_KEY, 'relaxed')) ? store(SPEED_KEY, 'relaxed') : 'relaxed';
+ const interval = () => base[config.level] * SPEEDS[speed][1] * gentle;
+
+ const newBoard = () => arcadeBoard(game, gameRun.next.options.length, config.seed, gameRun.turn, config.level, config.assist);
+ let board = newBoard(), prev = snap(board), inputs = '', active = true, paused = false, waiting = false, held = null, direction = null, pending = null;
+ let clock = 0, lastStep = 0, stepStart = 0, stepDur = 180, moved = false, phase = 'ready', readyStart = performance.now(), readyShown = -1;
+ let particles = [], floaters = [], shake = 0, flash = 0, flashColor = '#ff4d6d', banner = null, swipeStart, lastFrame = performance.now(), lastCalmDraw = 0;
+ const readyLength = config.assist ? 700 : 1700;
+ const abort = new AbortController(), { signal } = abort;
+ const status = root.querySelector('#arcade-status'), score = root.querySelector('#arcade-score'), pause = root.querySelector('#arcade-pause');
+ const audio = root.querySelector('#arcade-audio'), ctx = canvas.getContext('2d');
+
+ const confirm = document.createElement('dialog');
+ confirm.className = 'arcade-confirm';
+ confirm.setAttribute('aria-labelledby', 'arcade-confirm-title');
+ confirm.innerHTML = '<h2 id="arcade-confirm-title"></h2><bdi lang="ar" dir="rtl" class="ar"></bdi><p>Would you like to confirm your answer?</p><div class="row"><button type="button" class="btn" data-confirm>Yes, confirm answer</button><button type="button" class="btn outline" data-decline autofocus>No, continue playing</button></div>';
+ if (maze) root.querySelector('.arcade-frame').append(confirm);
+
+ /* ---------- effects ---------- */
+ const at = p => [p[0] * T + T / 2, p[1] * T + T / 2];
+ function burst(x, y, color, n = 14, power = 150) {
+  if (calm) return;
+  for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, s = power * (.35 + Math.random() * .8); particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 40, life: 0, max: .55 + Math.random() * .5, color: Array.isArray(color) ? color[i % color.length] : color, size: 3 + Math.random() * 4 }); }
+ }
+ function say(text, x, y, color = '#fff') { floaters.push({ text, x, y, life: 0, color }); }
+ function showBanner(text, color) { banner = { text, color, start: performance.now(), until: performance.now() + 1100 }; }
+ const confetti = () => { for (let k = 0; k < 4; k++) burst(W * (.2 + k * .2), H * .35, OPT.concat('#ffd23f', '#fff'), 12, 260); };
+
+ /* ---------- what to draw this frame ---------- */
+ function view(now) {
+  const f = calm ? 1 : clamp((now - stepStart) / stepDur, 0, 1), e = ease(f);
+  return {
+   board, now, f, moving: f < 1 && moved, labels: gameRun.next.options,
+   p: lerpPt(prev.p, board.player, e), targets: lerpList(prev.t, board.targets, e), hazards: lerpList(prev.h, board.hazards || [], e),
+   rival: board.rival ? lerpPt(prev.r || board.rival, board.rival, e) : null, projectile: board.projectile ? lerpPt(prev.pr || board.projectile, board.projectile, e) : null,
+   trail: lerpList(prev.tr, board.trail, e), enemy: maze && board.enemy ? lerpPt(prev.en || board.enemy, board.enemy, e) : null
+  };
+ }
+ function overlay(now, dt) {
+  particles = particles.filter(p => (p.life += dt) < p.max);
+  for (const p of particles) { p.vy += 380 * dt; p.x += p.vx * dt; p.y += p.vy * dt; ctx.globalAlpha = 1 - p.life / p.max; ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.size * (1 - p.life / p.max * .5), 0, Math.PI * 2); ctx.fill(); }
+  ctx.globalAlpha = 1;
+  floaters = floaters.filter(t => (t.life += dt) < 1);
+  for (const t of floaters) { ctx.globalAlpha = 1 - t.life; ctx.font = '800 22px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(20,10,50,.7)'; ctx.strokeText(t.text, t.x, t.y - t.life * 36); ctx.fillStyle = t.color; ctx.fillText(t.text, t.x, t.y - t.life * 36); }
+  ctx.globalAlpha = 1;
+  if (flash > 0) { const g = ctx.createRadialGradient(W / 2, H / 2, H * .3, W / 2, H / 2, H * .85); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, flashColor); ctx.globalAlpha = clamp(flash, 0, 1) * .55; ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; flash = Math.max(0, flash - dt * 2.2); }
+  if (gameRun.combo > 1) { ctx.font = '800 20px system-ui,sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(20,10,50,.55)'; ctx.beginPath(); ctx.roundRect(10, 10, 100, 32, 16); ctx.fill(); ctx.fillStyle = '#ffd23f'; ctx.fillText('🔥 x' + gameRun.combo, 22, 33); }
+  if (banner && now < banner.until) { const k = clamp((now - banner.start) / 220, 0, 1), fade = clamp((banner.until - now) / 300, 0, 1); ctx.save(); ctx.globalAlpha = fade; ctx.translate(W / 2, H * .42); ctx.scale(.6 + .4 * k, .6 + .4 * k); ctx.font = '900 44px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineWidth = 9; ctx.strokeStyle = 'rgba(20,10,50,.75)'; ctx.strokeText(banner.text, 0, 0); ctx.fillStyle = banner.color; ctx.fillText(banner.text, 0, 0); ctx.restore(); }
+  if (phase === 'ready' && !paused) {
+   const left = readyLength - (now - readyStart), n = config.assist ? 0 : Math.ceil(left / 560), text = n > 0 ? String(clamp(n, 1, 3)) : 'GO!';
+   ctx.fillStyle = 'rgba(10,6,40,.42)'; ctx.fillRect(0, 0, W, H);
+   const k = 1 - ((left % 560 + 560) % 560) / 560; ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(1 + (1 - k) * .35, 1 + (1 - k) * .35); ctx.font = '900 110px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineWidth = 12; ctx.strokeStyle = 'rgba(20,10,50,.8)'; ctx.strokeText(text, 0, 0); ctx.fillStyle = n > 0 ? '#fff' : '#7cf7a0'; ctx.fillText(text, 0, 0); ctx.restore();
+   ctx.font = '800 22px system-ui,sans-serif'; ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText(gameRun.next.prompt.length > 64 ? gameRun.next.prompt.slice(0, 62) + '…' : gameRun.next.prompt, W / 2, H - 38);
+   if (!config.assist) { const tick = n > 0 ? n : 0; if (tick !== readyShown) { readyShown = tick; (tick > 0 ? sfx.tick : sfx.go)(); } }
   }
-  ctx.stroke();ctx.setLineDash([]);
+  if (paused) { ctx.fillStyle = 'rgba(10,6,40,.6)'; ctx.fillRect(0, 0, W, H); ctx.font = '900 54px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.fillText('Paused', W / 2, H / 2 - 4); ctx.font = '700 20px system-ui,sans-serif'; ctx.fillText('Press P or tap Resume', W / 2, H / 2 + 38); }
  }
- ctx.globalAlpha=soft?.075:.14;
- ctx.fillStyle=accent;
- for(let i=0;i<250;i++){
-  const x=(i*139+board.seed*11)%logicalWidth,y=(i*71+Math.floor(i/9)*5)%logicalHeight;
-  ctx.fillRect(x,y,1+i%4,1+i%2);
- }
- ctx.globalAlpha=1;
- board.map.forEach((row,y)=>[...row].forEach((cell,x)=>{
-  const left=x*tile,top=y*tile;
-  if(cell==='#'){
-   slab(ctx,left+1,top+5,tile-2,tile-6,5,soft?'#657f93':'#101a21');
-   slab(ctx,left+2,top+2,tile-4,tile-9,4,gradient(ctx,left,top,left+tile,top+tile,soft?'#e0eef4':'#80939c',soft?'#9eb9cb':'#3b505d'));
-   ctx.strokeStyle=soft?'#7898ad66':'#243743aa';
-   ctx.lineWidth=1;ctx.beginPath();
-   ctx.moveTo(left+4,top+17);ctx.lineTo(left+tile-4,top+17);
-   ctx.moveTo(left+tile/2,top+3);ctx.lineTo(left+tile/2,top+17);
-   ctx.moveTo(left+tile*.32,top+18);ctx.lineTo(left+tile*.32,top+tile-9);ctx.stroke();
-  }else if(board.game==='maze'&&!board.dots.has(y*width+x)){
-   glow(ctx,left+tile/2,top+tile/2,2,soft?'#2c637d':'#ffe4a0',soft?'#2c637d':'#b18a4e');
+ const describe = () => {
+  root.querySelector('#arcade-prompt').textContent = gameRun.next.prompt;
+  root.querySelectorAll('[data-rune]').forEach((item, i) => { item.hidden = i >= gameRun.next.options.length; item.querySelector('bdi').textContent = gameRun.next.options[i] || ''; item.style.setProperty('--c', OPT[i]); });
+  root.querySelector('#arcade-checkpoint').textContent = 'Checkpoint ' + (gameRun.position + 1) + ' / ' + gameRun.total;
+  const combo = root.querySelector('#arcade-combo'); if (combo) combo.textContent = gameRun.combo > 1 ? '🔥 Combo x' + gameRun.combo : '';
+  const bar = root.querySelector('#arcade-progress'); if (bar) bar.style.width = Math.round(100 * gameRun.position / gameRun.total) + '%';
+  if (audio) {
+   audio.querySelector('[data-question-audio]').dataset.audioText = gameRun.next.prompt;
+   audio.querySelectorAll('[data-option-audio]').forEach((button, index) => { button.hidden = index >= gameRun.next.options.length; button.dataset.audioText = gameRun.next.options[index] || ''; });
   }
- }));
-}
-function vehicle(ctx,x,y,paint){
- shadow(ctx,x,y,12);
- for(const side of [-1,1])for(const end of [-1,1])slab(ctx,x+side*8-2,y+end*8-3,5,7,2,'#141a23');
- slab(ctx,x-8,y-15,16,30,5,gradient(ctx,x-8,y,x+8,y,'#d9ebf6',paint));
- slab(ctx,x-5,y-7,10,10,3,'#182d45');
- slab(ctx,x-5,y-13,3,3,1,'#fff3b8');
- slab(ctx,x+2,y-13,3,3,1,'#fff3b8');
-}
-function stage(board,canvas,soft,player=board.player){
- const ctx=canvas.getContext('2d');
- scenery(board,ctx,soft);
- if(board.game==='maze'){
-  if(!board.orbUsed)glow(ctx,...center(board.orb),8,'#f0ffff','#0285ac');
-  if(!board.assist){const [x,y]=center(board.enemy);shadow(ctx,x,y,13);glow(ctx,x,y,12,'#ffc875','#8c3426');slab(ctx,x-6,y-2,12,4,2,'#4e1f18');}
- }
- if(board.game!=='maze'&&!board.assist)for(const point of board.hazards||[]){
-  const [x,y]=center(point);
-  if(board.game==='cross'||board.game==='race')vehicle(ctx,x,y,'#ae5b35');
-  else{shadow(ctx,x,y,11);slab(ctx,x-9,y-8,18,16,3,gradient(ctx,x-9,y-8,x+9,y+8,'#eab673','#66432c'));slab(ctx,x-7,y-2,14,3,1,'#ffe293');}
- }
- if(board.projectile)glow(ctx,...center(board.projectile),5,'#ecffff','#0087c7');
- if(board.rival)vehicle(ctx,...center(board.rival),'#e15244');
- board.targets.forEach((point,i)=>{
-  const [x,y]=center(point);
-  shadow(ctx,x,y,17);
-  glow(ctx,x,y,17,'#fff3cf','#9b7037');
-  glow(ctx,x,y,13,soft?'#fff8e8':'#ffe9b5','#d3a85c');
-  ctx.font='800 17px system-ui, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle='#2f2622';
-  ctx.fillText(ident[i],x,y+1);
- });
- if(board.shield)glow(ctx,...center(board.player),18,'#91efff','#0c92b9');
- for(const part of board.trail)glow(ctx,...center(part),8,'#a9df94','#267053');
- const [x,y]=center(player);
- if(board.game==='launch'){
-  ctx.strokeStyle='#d2ecff';ctx.lineWidth=2;ctx.setLineDash([3,5]);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(...center([board.angle/3,3]));ctx.stroke();ctx.setLineDash([]);
- }
- if(board.game==='race'||board.game==='cross')vehicle(ctx,x,y,'#2e8bd0');
- else if(board.game==='blocks'){
-  const w=board.rotated?12:29,h=board.rotated?29:12;
-  shadow(ctx,x,y,13);
-  slab(ctx,x-w/2,y-h/2,w,h,3,gradient(ctx,x,y-h/2,x,y+h/2,'#adf4ff','#216e9d'));
- }else if(board.game==='invaders'||board.game==='launch'){
-  shadow(ctx,x,y,13);
-  ctx.fillStyle=gradient(ctx,x-12,y,x+12,y,'#d3edf9','#4a80af');
-  ctx.beginPath();ctx.moveTo(x,y-16);ctx.lineTo(x+13,y+9);ctx.lineTo(x+4,y+6);ctx.lineTo(x-4,y+6);ctx.lineTo(x-13,y+9);ctx.closePath();ctx.fill();
-  glow(ctx,x,y-2,4,'#deffff','#166da3');
- }else if(board.game==='maze'){
-  shadow(ctx,x,y,13);
-  ctx.save();ctx.translate(x,y);
-  ctx.rotate({e:0,s:Math.PI/2,w:Math.PI,n:-Math.PI/2}[board.direction]||0);
-  const bite=soft?.22:.14+(board.tick%3)*.18;
-  ctx.fillStyle=gradient(ctx,-11,-12,10,13,'#ffe2a1','#c8752e');
-  ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,13,bite,Math.PI*2-bite);ctx.closePath();ctx.fill();
-  glow(ctx,1,-6,2,'#524023','#2f221f');
+ };
+ audio?.addEventListener('click', event => {
+  const control = event.target.closest('[data-audio-text]');
+  if (control?.dataset.audioText) void speak(control.dataset.audioText, /\p{Script=Arabic}/u.test(control.dataset.audioText) ? 'ar' : 'en');
+ }, { signal });
+
+ let lastScore = '';
+ function draw(now = performance.now()) {
+  const dt = Math.min(.06, (now - lastFrame) / 1000); lastFrame = now;
+  const cssWidth = canvas.getBoundingClientRect().width || W;
+  const pixels = Math.round(cssWidth * Math.min(3, window.devicePixelRatio || 1)), pixelHeight = Math.max(1, Math.round(pixels * H / W));
+  if (canvas.width !== pixels || canvas.height !== pixelHeight) { canvas.width = pixels; canvas.height = pixelHeight; }
+  ctx.setTransform(pixels / W, 0, 0, pixelHeight / H, 0, 0);
+  ctx.save();
+  if (shake > 0 && !calm) { ctx.translate((Math.random() - .5) * shake * 14, (Math.random() - .5) * shake * 14); shake = Math.max(0, shake - dt * 3.2); }
+  drawScene(ctx, game, view(now));
   ctx.restore();
- }else{
-  shadow(ctx,x,y,13);
-  glow(ctx,x,y+3,11,board.game==='snake'?'#bfe7a4':'#82d3ff',board.game==='snake'?'#216f50':'#0d426c');
-  glow(ctx,x,y-6,8,'#fff3ce','#b58142');
-  slab(ctx,x-5,y-7,10,4,2,'#254858');
+  overlay(now, dt);
+  const total = String(gameRun.score + board.score);
+  if (total !== lastScore) { lastScore = total; score.textContent = total; }
+  canvas.setAttribute('aria-label', cabinets[game].title + ' playfield. Player at column ' + (board.player[0] + 1) + ', row ' + (board.player[1] + 1) + '.');
  }
-}
-export function mountArcade(root,{gameRun,profile,api,speak,onFinish,notify}){
- const canvas=root.querySelector('#arcade-canvas');
- if(!canvas||!gameRun.next)return ()=>{};
- canvas.width=logicalWidth;canvas.height=logicalHeight;
- const soft=profile.mode!=='Normal'||profile.motion;
- const {config}=gameRun;
- const maze=config.game==='maze';
- const interval=[210,160,125,95][config.level]+(soft?55:0);
- const newBoard=()=>arcadeBoard(config.game,gameRun.next.options.length,config.seed,gameRun.turn,config.level,config.assist);
- let board=newBoard(), inputs='', active=true, paused=false, waiting=false, held=null, direction=null, clock=0;
- let previousPlayer=board.player,smoothUntil=0,swipeStart;
- const abort=new AbortController(), {signal}=abort;
- const status=root.querySelector('#arcade-status'), score=root.querySelector('#arcade-score'), pause=root.querySelector('#arcade-pause');
- const audio=root.querySelector('#arcade-audio');
- const confirm=document.createElement('dialog');
- confirm.className='arcade-confirm';
- confirm.setAttribute('aria-labelledby','arcade-confirm-title');
- confirm.innerHTML='<h2 id="arcade-confirm-title"></h2><bdi lang="ar" dir="rtl" class="ar"></bdi><p>Would you like to confirm your answer?</p><div class="row"><button type="button" class="btn" data-confirm>Yes, confirm answer</button><button type="button" class="btn outline" data-decline autofocus>No, continue playing</button></div>';
- if(maze)root.querySelector('.arcade-frame').append(confirm);
- const drawPlayer=time=>{
-  if(!maze||soft||!smoothUntil)return board.player;
-  const fraction=Math.max(0,Math.min(1,1-(smoothUntil-time)/interval));
-  return board.player.map((value,index)=>previousPlayer[index]+(value-previousPlayer[index])*fraction);
- };
- const describe=()=>{
-  root.querySelector('#arcade-prompt').textContent=gameRun.next.prompt;
-  root.querySelectorAll('[data-rune]').forEach((item,i)=>{item.hidden=i>=gameRun.next.options.length;item.querySelector('bdi').textContent=gameRun.next.options[i]||'';});
-  root.querySelector('#arcade-checkpoint').textContent='Checkpoint '+(gameRun.position+1)+' / '+gameRun.total;
-  if(audio){
-   audio.querySelector('[data-question-audio]').dataset.audioText=gameRun.next.prompt;
-   audio.querySelectorAll('[data-option-audio]').forEach((button,index)=>{
-    button.hidden=index>=gameRun.next.options.length;
-    button.dataset.audioText=gameRun.next.options[index]||'';
-   });
-  }
- };
- audio?.addEventListener('click',event=>{
-  const control=event.target.closest('[data-audio-text]');
-  if(control?.dataset.audioText)void speak(control.dataset.audioText,/\p{Script=Arabic}/u.test(control.dataset.audioText)?'ar':'en');
- },{signal});
- const draw=(time=performance.now())=>{
-  const cssWidth=canvas.getBoundingClientRect().width||logicalWidth;
-  const pixels=Math.round(cssWidth*Math.min(3,window.devicePixelRatio||1));
-  const pixelHeight=Math.max(1,Math.round(pixels*logicalHeight/logicalWidth));
-  if(canvas.width!==pixels||canvas.height!==pixelHeight){
-   canvas.width=pixels;canvas.height=pixelHeight;
-  }
-  canvas.getContext('2d').setTransform(pixels/logicalWidth,0,0,pixelHeight/logicalHeight,0,0);
-  stage(board,canvas,soft,drawPlayer(time));
-  score.textContent=gameRun.score+board.score;
-  canvas.setAttribute('aria-label',cabinets[config.game].title+' playfield. Player at column '+(board.player[0]+1)+', row '+(board.player[1]+1)+'.');
- };
- const setPause=value=>{
-  paused=value;held=null;
-  pause.textContent=value?'Resume':'Pause';
-  status.textContent=value?'Paused.':'Game resumed.';
- };
- async function send(){
-  waiting=true;held=null;direction=null;
-  try{
-   const result=await api('arcade/move',{id:gameRun.id,turn:gameRun.turn,inputs});
-   if(!active)return;
-   Object.assign(gameRun,result);
-   if(result.done){onFinish(result);return;}
-   board=newBoard();previousPlayer=board.player;smoothUntil=0;inputs='';describe();draw();
-   status.textContent=result.correct?([3,5].includes(result.combo)?'Combo bonus! Next checkpoint.':'Correct. Next checkpoint.'):'That option does not match the prompt. Try another rune.';
-  }catch(error){
-   if(!active)return;
-   status.textContent=error.message;
-   board=newBoard();previousPlayer=board.player;smoothUntil=0;inputs='';draw();
-  }finally{waiting=false;}
- }
- function move(action){
-  if(!active||paused||waiting||board.hit!==null)return;
-  if(inputs.length>=2500){board=newBoard();inputs='';status.textContent='Checkpoint restarted.';}
-  const bumps=board.bumps;
-  previousPlayer=board.player;
-  arcadeStep(board,action);inputs+=action;
-  if(maze&&action!=='.')board.direction=action;
-  smoothUntil=maze&&board.bumps===bumps?performance.now()+interval:0;
+ const setPause = value => {
+  paused = value; held = null; direction = null; pending = null;
+  pause.textContent = value ? 'Resume' : 'Pause';
+  status.textContent = value ? 'Paused.' : 'Game resumed.';
+  if (!value) { clock = lastStep = performance.now(); }
   draw();
-  if(bumps!==board.bumps)status.textContent='Obstacle hit. Back at the checkpoint.';
-  if(board.hit!==null){
-   if(!maze){void send();return;}
-   direction=null;
-   confirm.querySelector('h2').textContent='You selected Option '+ident[board.hit]+'.';
-   const word=gameRun.next.options[board.hit];
-   const choice=confirm.querySelector('bdi');choice.textContent=word;choice.lang=/\p{Script=Arabic}/u.test(word)?'ar':'en';choice.dir='auto';
-   smoothUntil=0;draw();
+ };
+
+ /* ---------- sending an answer ---------- */
+ async function send() {
+  waiting = true; held = null; direction = null; pending = null;
+  try {
+   const result = await api('arcade/move', { id: gameRun.id, turn: gameRun.turn, inputs });
+   if (!active) return;
+   const [x, y] = at(board.player);
+   Object.assign(gameRun, result);
+   if (result.done) { confetti(); sfx.right(); showBanner('Mission complete!', '#7cf7a0'); draw(); await new Promise(r => setTimeout(r, 700)); if (active) onFinish(result); return; }
+   if (result.correct) { burst(x, y, OPT.concat('#ffd23f'), 26, 260); confetti(); sfx.right(); showBanner([3, 5].includes(result.combo) ? 'Combo bonus!' : 'Correct!', '#7cf7a0'); say('+100', x, y, '#7cf7a0'); }
+   else { flash = 1; flashColor = '#ff7a3c'; shake = .7; sfx.wrong(); showBanner('Not that one', '#ffb36b'); }
+   reset();
+   status.textContent = result.correct ? ([3, 5].includes(result.combo) ? 'Combo bonus! Next checkpoint.' : 'Correct. Next checkpoint.') : 'That option does not match the prompt. Try another rune.';
+  } catch (error) {
+   if (!active) return;
+   status.textContent = error.message; reset();
+  } finally { waiting = false; }
+ }
+ function reset() { board = newBoard(); prev = snap(board); inputs = ''; moved = false; stepStart = performance.now(); phase = 'ready'; readyStart = performance.now() + (banner ? 650 : 0); readyShown = -1; describe(); draw(); }
+
+ /* ---------- one step of the game ---------- */
+ function move(action) {
+  if (!active || paused || waiting || board.hit !== null || phase !== 'play') return;
+  if (inputs.length >= 2500) { reset(); status.textContent = 'Checkpoint restarted.'; return; }
+  const before = { bumps: board.bumps, score: board.score, shield: board.shield };
+  const now = performance.now();
+  prev = snap(board); arcadeStep(board, action); inputs += action;
+  if (maze && action !== '.') board.direction = action;
+  lastStep = stepStart = now; stepDur = !maze && config.assist ? 190 : interval() * .92; moved = !same(prev.p, board.player) || prev.t.some((p, i) => !same(p, board.targets[i]));
+  const [x, y] = at(board.player);
+  if (board.bumps !== before.bumps) { shake = 1; flash = 1; flashColor = '#ff4d6d'; sfx.bump(); burst(x, y, ['#ff4d6d', '#ffd23f', '#fff'], 18, 200); say('Oops!', x, y - 10, '#ff9a9a'); status.textContent = 'Obstacle hit. Back at the checkpoint.'; }
+  else if (maze && board.score > before.score && board.shield > before.shield) { sfx.shield(); burst(x, y, ['#7df9ff', '#fff'], 18, 190); say('Shield!', x, y - 10, '#8ff3ff'); }
+  else if (board.score > before.score) { if (maze) { if (board.score % 3 === 0) sfx.pip(); burst(x, y, '#ffe9a8', 3, 60); } else { sfx.collect(); burst(x, y, '#ffe9a8', 7, 90); } }
+  else if (action === 'x') { (game === 'launch' || game === 'invaders' || game === 'ninja' ? sfx.fire : sfx.jump)(); if (game === 'ninja') { burst(x, y, ['#fff', '#ff4f93'], 8, 160); } }
+  else if (action === 'n' && (game === 'dash' || game === 'quest')) sfx.jump();
+  draw();
+  if (board.hit !== null) {
+   const [hx, hy] = at(board.targets[board.hit] || board.player); burst(hx, hy, OPT[board.hit % 4], 20, 220);
+   if (!maze) { waiting = true; setTimeout(() => { if (active) void send(); }, 420); return; }
+   direction = null;
+   confirm.querySelector('h2').textContent = 'You selected Option ' + ident[board.hit] + '.';
+   const word = gameRun.next.options[board.hit];
+   const choice = confirm.querySelector('bdi'); choice.textContent = word; choice.lang = /\p{Script=Arabic}/u.test(word) ? 'ar' : 'en'; choice.dir = 'auto';
    confirm.showModal();
   }
  }
- function decline(){
+ function decline() {
   confirm.close();
-  arcadeStep(board,'c');inputs+='c';
-  canvas.focus({preventScroll:true});
-  status.textContent='Choose any direction to keep playing.';
+  arcadeStep(board, 'c'); inputs += 'c';
+  canvas.focus({ preventScroll: true });
+  status.textContent = 'Choose any direction to keep playing.';
  }
- confirm.querySelector('[data-decline]').addEventListener('click',decline,{signal});
- confirm.querySelector('[data-confirm]').addEventListener('click',()=>{confirm.close();canvas.focus({preventScroll:true});void send();},{signal});
- confirm.addEventListener('cancel',event=>{event.preventDefault();decline();},{signal});
- function input(action){
-  if(!maze){move(action);return;}
-  if(!['n','e','s','w'].includes(action)||paused||waiting||confirm.open)return;
-  direction=action;
-  clock=performance.now();
-  move(action);
+ confirm.querySelector('[data-decline]').addEventListener('click', decline, { signal });
+ confirm.querySelector('[data-confirm]').addEventListener('click', () => { confirm.close(); canvas.focus({ preventScroll: true }); void send(); }, { signal });
+ confirm.addEventListener('cancel', event => { event.preventDefault(); decline(); }, { signal });
+
+ /* A key press counts as the step when it lands late enough in the beat; early presses wait for the next beat, so
+    pressing fast never speeds the world up. */
+ function input(action) {
+  if (!active || paused || waiting || confirm.open || phase !== 'play') return;
+  const now = performance.now();
+  if (maze) { if (!DIRS.includes(action)) return; direction = action; if (now - lastStep >= interval() * .4) { clock = now; move(action); } return; }
+  const gap = config.assist ? 120 : interval() * .45;
+  if (now - lastStep >= gap) { clock = now; move(action); } else pending = action;
  }
- function frame(time){
-  if(!active)return;
-  if(!paused&&!waiting&&!confirm.open&&time-clock>=interval){
-   clock=time;
-   if(maze){if(direction)move(direction);}
-   else if(!config.assist||held||board.projectile||board.launch)move(held||'.');
+ function frame(now) {
+  if (!active) return;
+  if (phase === 'ready' && !paused && now >= readyStart + readyLength) { phase = 'play'; clock = lastStep = now; if (maze) direction = null; }
+  else if (phase === 'play' && !paused && !waiting && !confirm.open) {
+   const iv = interval();
+   if (now - clock >= iv) {
+    if (maze) { if (direction) { clock = now; move(direction); } }
+    else if (!config.assist || held || board.projectile || board.launch) { clock = now; const a = pending || held || '.'; pending = null; move(a); }
+   } else if (pending && config.assist && now - lastStep >= 120) { const a = pending; pending = null; clock = now; move(a); }
   }
-  if(maze&&!soft&&smoothUntil&&time<=smoothUntil+20&&!paused&&!confirm.open)draw(time);
-  request=requestAnimationFrame(frame);
+  if (!calm || now - lastCalmDraw > 140 || phase === 'ready') { lastCalmDraw = now; draw(now); }
+  request = requestAnimationFrame(frame);
  }
- root.querySelectorAll('[data-move]').forEach(control=>{
-  const action=control.dataset.move;
-  control.addEventListener('click',()=>input(action),{signal});
+
+ /* ---------- controls ---------- */
+ root.querySelectorAll('[data-move]').forEach(control => {
+  const action = control.dataset.move;
+  control.addEventListener('pointerdown', event => { event.preventDefault(); held = DIRS.includes(action) && !maze ? action : null; input(action); }, { signal });
+  const release = () => { if (held === action) held = null; };
+  control.addEventListener('pointerup', release, { signal }); control.addEventListener('pointerleave', release, { signal }); control.addEventListener('pointercancel', release, { signal });
+  control.addEventListener('click', event => event.preventDefault(), { signal });
  });
- if(maze){
-  canvas.tabIndex=0;
-  canvas.style.touchAction='none';
-  canvas.addEventListener('pointerdown',event=>{swipeStart=[event.clientX,event.clientY];canvas.setPointerCapture(event.pointerId);},{signal});
-  canvas.addEventListener('pointerup',event=>{
-   if(!swipeStart)return;
-   const dx=event.clientX-swipeStart[0],dy=event.clientY-swipeStart[1];swipeStart=null;
-   if(Math.max(Math.abs(dx),Math.abs(dy))>=14)input(Math.abs(dx)>Math.abs(dy)?dx<0?'w':'e':dy<0?'n':'s');
-  },{signal});
-  canvas.addEventListener('pointercancel',()=>{swipeStart=null;},{signal});
- }
- if(config.game==='ninja')canvas.addEventListener('pointerup',event=>{
-  const rect=canvas.getBoundingClientRect();
-  const x=Math.floor((event.clientX-rect.left)*width/rect.width),y=Math.floor((event.clientY-rect.top)*height/rect.height);
-  const dx=x-board.player[0],dy=y-board.player[1];
-  if(Math.abs(dx)+Math.abs(dy)>1)move(Math.abs(dx)>=Math.abs(dy)?(dx<0?'w':'e'):(dy<0?'n':'s'));
-  else move('x');
- },{signal});
- pause.addEventListener('click',()=>setPause(!paused),{signal});
- document.addEventListener('keydown',event=>{
-  if(!active||confirm.open||event.altKey||event.ctrlKey||event.metaKey||event.target.closest('input,select,textarea'))return;
-  if(event.key.toLowerCase()==='p'){event.preventDefault();if(!event.repeat)setPause(!paused);return;}
-  const action=keyboard[event.key]||keyboard[event.key.toLowerCase()];
-  if(!action||(action==='x'&&event.target.closest('button,a')))return;
+ canvas.tabIndex = 0; canvas.style.touchAction = 'none';
+ canvas.addEventListener('pointerdown', event => { swipeStart = [event.clientX, event.clientY]; canvas.setPointerCapture(event.pointerId); }, { signal });
+ canvas.addEventListener('pointerup', event => {
+  if (!swipeStart) return;
+  const dx = event.clientX - swipeStart[0], dy = event.clientY - swipeStart[1]; swipeStart = null;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) >= 18) { input(Math.abs(dx) > Math.abs(dy) ? dx < 0 ? 'w' : 'e' : dy < 0 ? 'n' : 's'); return; }
+  if (game === 'ninja') {
+   const rect = canvas.getBoundingClientRect(), x = Math.floor((event.clientX - rect.left) * width / rect.width), y = Math.floor((event.clientY - rect.top) * height / rect.height);
+   const ddx = x - board.player[0], ddy = y - board.player[1];
+   if (Math.abs(ddx) + Math.abs(ddy) > 1) input(Math.abs(ddx) >= Math.abs(ddy) ? (ddx < 0 ? 'w' : 'e') : (ddy < 0 ? 'n' : 's')); else input('x');
+  } else if (cabinets[game].action && phase === 'play') input('x');
+ }, { signal });
+ canvas.addEventListener('pointercancel', () => { swipeStart = null; }, { signal });
+ pause.addEventListener('click', () => setPause(!paused), { signal });
+ const speedButton = root.querySelector('#arcade-speed'), soundButton = root.querySelector('#arcade-sound');
+ const paintToggles = () => { if (speedButton) speedButton.textContent = SPEEDS[speed][0]; if (soundButton) { soundButton.textContent = soundOn() ? '🔊 Sound' : '🔇 Muted'; soundButton.setAttribute('aria-pressed', String(soundOn())); } };
+ speedButton?.addEventListener('click', () => { const keys = Object.keys(SPEEDS); speed = keys[(keys.indexOf(speed) + 1) % keys.length]; put(SPEED_KEY, speed); paintToggles(); status.textContent = 'Speed: ' + SPEEDS[speed][0].replace(/^\S+\s/, '') + '.'; }, { signal });
+ soundButton?.addEventListener('click', () => { put(SOUND_KEY, soundOn() ? 'off' : 'on'); paintToggles(); if (soundOn()) sfx.collect(); }, { signal });
+ document.addEventListener('keydown', event => {
+  if (!active || confirm.open || event.altKey || event.ctrlKey || event.metaKey || event.target.closest('input,select,textarea')) return;
+  if (event.key.toLowerCase() === 'p') { event.preventDefault(); if (!event.repeat) setPause(!paused); return; }
+  const action = keyboard[event.key] || keyboard[event.key.toLowerCase()];
+  if (!action || (action === 'x' && event.target.closest('button,a'))) return;
   event.preventDefault();
-  if(!event.repeat){held=action==='x'?null:action;input(action);}
- },{signal});
- document.addEventListener('keyup',event=>{if(held===(keyboard[event.key]||keyboard[event.key.toLowerCase()]))held=null;},{signal});
- document.addEventListener('visibilitychange',()=>{if(document.hidden&&!paused)setPause(true);},{signal});
- window.addEventListener('blur',()=>{if(!paused)setPause(true);},{signal});
- const resize=new ResizeObserver(()=>draw());
+  if (!event.repeat) { held = action === 'x' || maze ? null : action; input(action); }
+ }, { signal });
+ document.addEventListener('keyup', event => { if (held === (keyboard[event.key] || keyboard[event.key.toLowerCase()])) held = null; }, { signal });
+ document.addEventListener('visibilitychange', () => { if (document.hidden && !paused) setPause(true); }, { signal });
+ window.addEventListener('blur', () => { if (!paused) setPause(true); }, { signal });
+ const resize = new ResizeObserver(() => draw());
  resize.observe(canvas.parentElement);
- window.addEventListener('resize',()=>draw(),{signal});
- describe();draw();
- let request=requestAnimationFrame(frame);
- return ()=>{active=false;cancelAnimationFrame(request);abort.abort();resize.disconnect();if(confirm.open)confirm.close();};
+ window.addEventListener('resize', () => draw(), { signal });
+ paintToggles(); describe(); draw();
+ let request = requestAnimationFrame(frame);
+ return () => { active = false; cancelAnimationFrame(request); abort.abort(); resize.disconnect(); if (confirm.open) confirm.close(); };
 }

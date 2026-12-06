@@ -22,12 +22,76 @@ export function createPreview(demo,role='student'){
   Object.assign(current,{demo:true,guest:false,role});
   if(role==='student'){current.profile.grade='Grade 5';current.profile.gradeLocked=true;}   // like a school account: the grade is fixed
   current.profile.name=role==='student'?'Aarav Sudhir':'Demo '+role[0].toUpperCase()+role.slice(1);
+  if(role==='admin')current.profile.name='Demo Administrator';
  }
  let run,listening;
+ /* Fictional admin data. Held in memory only; nothing here is real or saved. */
+ const admin=role==='admin'?{
+  users:[
+   ['Amira Example','amira.example@example.test','student','Grade 3'],['Bilal Sample','bilal.sample@example.test','student','Grade 4'],
+   ['Chloe Placeholder','chloe.placeholder@example.test','student','Grade 5'],['Dev Imaginary','dev.imaginary@example.test','student','Grade 5'],
+   ['Elena Fictional','elena.fictional@example.test','student','Grade 7'],['Farid Demo','farid.demo@example.test','student','Grade 9'],
+   ['Ms Teacher One','teacher.one@example.test','teacher',''],['Mr Teacher Two','teacher.two@example.test','teacher',''],
+   ['Demo Administrator','admin@example.test','admin','']
+  ].map(([name,email,r,grade],i)=>({id:'demo-u'+i,name,email,role:r,grade})),
+  courses:[
+   {id:'demo-c1',title:'Greetings and Introductions',titleAr:'التَّحِيَّاتُ',grade:3,status:'published',owner:'teacher.one@example.test',updated:'2026-12-04T09:00:00.000Z'},
+   {id:'demo-c2',title:'Family and Home',titleAr:'العَائِلَةُ',grade:5,status:'published',owner:'teacher.two@example.test',updated:'2026-12-02T11:30:00.000Z'},
+   {id:'demo-c3',title:'Food and Drink',titleAr:'الطَّعَامُ',grade:4,status:'draft',owner:'teacher.one@example.test',updated:'2026-12-05T14:15:00.000Z'}
+  ],
+  settings:{pictures:true,layla:true},
+  log:[{at:'2026-12-05T10:00:00.000Z',admin:'admin@example.test',action:'changed setting',target:'pictures on'},{at:'2026-12-03T08:20:00.000Z',admin:'admin@example.test',action:'unpublished course',target:'Weather Words'}]
+ }:null;
+ const GRADES=['KG',...Array.from({length:12},(_,i)=>'Grade '+(i+1))];
+ const adminDemo=(path,input)=>{
+  const logIt=(action,target)=>admin.log.unshift({at:new Date().toISOString(),admin:'admin@example.test',action,target});
+  const clean=v=>typeof v==='string'?v.trim():'';
+  switch(path){
+   case 'admin/overview':return {students:admin.users.filter(u=>u.role==='student').length,teachers:admin.users.filter(u=>u.role==='teacher').length,admins:admin.users.filter(u=>u.role==='admin').length,published:admin.courses.filter(c=>c.status==='published').length,drafts:admin.courses.filter(c=>c.status==='draft').length,activeLearners:5,xp:1840,completed:37};
+   case 'admin/users':{const q=clean(input.q).toLowerCase();return admin.users.filter(u=>!q||u.email.includes(q)||u.name.toLowerCase().includes(q)).map(u=>({...u}));}
+   case 'admin/courses':return admin.courses.map(c=>({...c}));
+   case 'admin/settings':
+    for(const k of ['pictures','layla'])if(typeof input[k]==='boolean'){admin.settings[k]=input[k];logIt('changed setting',k+' '+(input[k]?'on':'off'));}
+    return {...admin.settings};
+   case 'admin/log':return admin.log.slice(0,30).map(x=>({...x}));
+   case 'admin/grade':{
+    const user=admin.users.find(u=>u.email===clean(input.email).toLowerCase()&&u.role==='student');
+    if(!user)throw Error('No student account has that email.');
+    if(!GRADES.includes(input.grade))throw Error('Choose a grade from KG to Grade 12.');
+    user.grade=input.grade;logIt('set grade to '+input.grade,user.email);return {saved:true};
+   }
+   case 'admin/create-user':{
+    const email=clean(input.email).toLowerCase(),name=clean(input.name).slice(0,32);
+    if(!/^[^ @]+@[^ @]+\.[^ @]+$/.test(email))throw Error('Enter a valid email address.');
+    if(!name)throw Error('Enter the name of the person.');
+    if(input.role!=='student'&&input.role!=='teacher')throw Error('Choose teacher or student.');
+    if(admin.users.some(u=>u.email===email))throw Error('That email already has an account.');
+    admin.users.unshift({id:'demo-u'+Date.now(),name,email,role:input.role,grade:input.role==='student'&&GRADES.includes(input.grade)?input.grade:''});
+    logIt('created '+input.role+' account',email);
+    return {email,password:'Demo-Temp-2026'};
+   }
+   case 'admin/reset-password':{
+    const user=admin.users.find(u=>u.email===clean(input.email).toLowerCase());
+    if(!user)throw Error('No account has that email.');
+    if(user.role==='admin')throw Error('Only student and teacher passwords can be reset here.');
+    logIt('reset password',user.email);return {email:user.email,password:'Demo-Temp-2026'};
+   }
+   case 'admin/course':{
+    const course=admin.courses.find(c=>c.id===input.id);
+    if(!course)throw Error('That course no longer exists.');
+    if(input.action==='unpublish'){course.status='draft';logIt('unpublished course',course.title);}
+    else if(input.action==='delete'){admin.courses=admin.courses.filter(c=>c!==course);logIt('deleted course',course.title);}
+    else throw Error('Choose unpublish or delete.');
+    return {saved:true};
+   }
+  }
+  throw Error('This feature needs a connected database. You can play the Arcade or browse lessons in this preview.');
+ };
  return {
   state:current,
   lessons,
   request(path,body){
+   if(demo&&role==='admin'&&path.startsWith('admin/'))return adminDemo(path,body||{});
    if(demo&&role==='parent'&&path==='parent/children'){
     const child=demo.student.state;
     return [{id:'demo-student',name:child.profile.name,grade:'Fictional learner',lessons:child.completed.length,videos:0,xp:child.xp,total:lessons.length,games:child.arcadeBests,recent:child.activity,assignments:demo.student.request('assignments'),recommendation:'Try an Arcade round as the demo student to see the result here.'}];
@@ -176,6 +240,27 @@ export function createPreview(demo,role='student'){
      current.activity=[{kind:'lesson',target:run.lesson.id,at:new Date().toISOString(),score,xp:50,gems:5},...current.activity].slice(0,60);
     }
     return {correct:true,finished:true,score,earned:first,state:current};
+   }
+   if(path==='call'){
+    const said=(body.history||[]).filter(t=>t.role==='user').length;
+    const demo=[
+     {reply:'جَمِيلٌ! مَا اسْمُكَ؟',transliteration:'Jamīl! Mā ismuka?',translation:'Lovely! What is your name?',tip:'',suggestions:[{ar:'اسْمِي ...',tr:'Ismī ...',en:'My name is ...'}]},
+     {reply:'أَهْلًا! هَلْ تُحِبُّ القَهْوَةَ؟',transliteration:'Ahlan! Hal tuḥibbu l-qahwa?',translation:'Welcome! Do you like coffee?',tip:'',suggestions:[{ar:'نَعَمْ',tr:'Naʿam',en:'Yes'},{ar:'لَا، شُكْرًا',tr:'Lā, shukran',en:'No, thank you'}]},
+     {reply:'مُمْتَازٌ! أُرِيدُ عَصِيرًا. وَأَنْتَ؟',transliteration:'Mumtāz! Urīdu ʿaṣīran. Wa anta?',translation:'Excellent! I want juice. And you?',tip:'Say “urīdu” to mean “I want”.',suggestions:[{ar:'أُرِيدُ مَاءً',tr:'Urīdu māʾan',en:'I want water'}]}
+    ][Math.min(said-1,2)]||{reply:'رَائِعٌ! إِلَى اللِّقَاءِ.',transliteration:'Rāʾiʿ! Ilā l-liqāʾ.',translation:'Great! See you later.',tip:'',suggestions:[]};
+    return {...demo,mood:'happy'};
+   }
+   if(path==='teaching/complete'){
+    const right=Math.min(40,Math.max(0,Number.parseInt(body.correct,10)||0));
+    addXp(25+Math.min(30,right*3),Math.min(5,Math.floor(right/3)));
+    current.activity=[{kind:'arcade',target:'teach:'+String(body.id),at:new Date().toISOString(),score:null,xp:25,gems:0},...current.activity].slice(0,60);
+    return {earned:true,state:current};
+   }
+   if(path==='call/complete'){
+    const turns=Math.min(20,Math.max(0,Number.parseInt(body.turns,10)||0));
+    if(turns<3)return {earned:false,state:current};
+    addXp(20+Math.min(20,turns*2),Math.min(5,Math.floor(turns/2)));
+    return {earned:true,state:current};
    }
    if(path==='adventure/complete'){
     const stars=Math.min(3,Math.max(1,Number.parseInt(body.stars,10)||1));

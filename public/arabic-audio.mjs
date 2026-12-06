@@ -1,3 +1,18 @@
+const FEMALE=/zariyah|fatima|salma|laila|layla|amina|hoda|noura|zira|aria|jenny|\bana\b|sara|susan|samantha|hazel|libby|sonia|female|woman/i;
+const MALE=/hamed|hamdan|shakir|naayf|maged|tarik|hamza|guy|ryan|david|mark|daniel|george|alex|male\b|\bman\b/i;
+const NATURAL=/natural|online|neural|premium|enhanced/i;
+/* Picks the clearest voice for a character: the right gender first, natural/neural voices before robotic ones, and
+   each character takes a different slot so two characters never share a voice when the device has several. */
+export function pickVoice(choices,preferred,profile){
+ if(!choices.length)return undefined;
+ if(!profile){return choices.find(v=>v.voiceURI===preferred)||choices.find(v=>v.default)||choices[0];}
+ let pool=choices;
+ const wanted=profile.gender==='f'?FEMALE:profile.gender==='m'?MALE:null;
+ if(wanted){const match=choices.filter(v=>wanted.test(v.name));if(match.length)pool=match;}
+ const natural=pool.filter(v=>NATURAL.test(v.name));
+ if(natural.length)pool=natural;
+ return pool[(profile.slot||0)%pool.length];
+}
 const languageOf=code=>String(code).toLowerCase().split(/[-_]/)[0];
 
 export function createSpeechService(device,{onState=()=>{},onUnavailable=()=>{},remote}={}){
@@ -58,7 +73,7 @@ export function createSpeechService(device,{onState=()=>{},onUnavailable=()=>{},
    source.start();
    update('playing');
   }
- async function play(text,{language='ar',preferred='',rate=.85,recordingUrl,quiet=false,onDone,pitch=1}={}){
+ async function play(text,{language='ar',preferred='',rate=.85,recordingUrl,quiet=false,onDone,pitch=1,voice:voiceProfile}={}){
   text=String(text??'').trim();
   if(!text)return;
   stop();
@@ -88,7 +103,7 @@ export function createSpeechService(device,{onState=()=>{},onUnavailable=()=>{},
    if(!voices(language).length)await loadVoices();
    if(token!==revision)return;
    const choices=voices(language);
-   const voice=choices.find(v=>v.voiceURI===preferred)||choices.find(v=>v.default)||choices[0];
+   const voice=pickVoice(choices,preferred,voiceProfile);
    if((!voice||typeof device.SpeechSynthesisUtterance!=='function')&&remote){
     try{
      const bytes=await remote(text,language);

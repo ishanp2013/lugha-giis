@@ -85,12 +85,12 @@ export function mountLessonPlayer(root, ctx) {
   const token = ++speakToken;
   stopAudio();
   if (muted) return;
-  const pitch = (PERSONA[speaker] || PERSONA.noor).pitch;
+  const persona = PERSONA[speaker] || PERSONA.noor, pitch = persona.pitch, voice = persona.voice;
   const queue = lines.filter(Boolean);
   const next = () => {
    if (!alive || token !== speakToken || !queue.length) return;
    const [text, lang, slow] = queue.shift();
-   speak(text, lang || 'en', true, Boolean(slow), () => setTimeout(next, 120), lang === 'ar' ? 1 : pitch);
+   speak(text, lang || 'en', true, Boolean(slow), () => setTimeout(next, 120), lang === 'ar' ? 1 : pitch, voice);
   };
   next();
  }

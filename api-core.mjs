@@ -7,7 +7,12 @@ import { cabinets } from './public/arcade-engine.mjs';
 import { arcadeSchema, arcadeService } from './arcade-service.mjs';
 import { query, one, run, batch, transact } from './database.mjs';
 import { WORLD_COUNT } from './public/quest-levels.mjs';
+import { tierFor } from './public/grade.mjs';
+import { sceneById, characterById } from './public/call-data.mjs';
+import { teachingIds } from './public/teachings.mjs';
 import { socialSchema, streakCalc, friendsSummary, addFriend, removeFriend, nudgeFriend, searchStudents, sendFriendRequest, respondFriendRequest, cancelFriendRequest, pendingRequestCount, FREEZE_COST, MAX_FREEZES, GOALS } from './social.mjs';
+import { studio, studioSchema } from './course-studio.mjs';
+import { adminTools, adminSchema, ADMIN_PATHS, getSettings, publicSettings } from './admin-tools.mjs';
 import {getPronunciation,listPronunciations,uploadPronunciation} from './pronunciation-storage.mjs';
 
 import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto';
@@ -35,7 +40,7 @@ export function initialize(){
  return ready;
 }
 async function seed(){
- const statements=[...(postgresEnabled()?[]:(schema+arcadeSchema+schoolSchema+socialSchema).split(';').map(x=>x.trim()).filter(Boolean)), ...starter.map(lesson=>({sql:'INSERT OR IGNORE INTO content VALUES(?,?)',args:[lesson.id,JSON.stringify(lesson)]}))];
+ const statements=[...(postgresEnabled()?[]:(schema+arcadeSchema+schoolSchema+socialSchema+';'+studioSchema+';'+adminSchema).split(';').map(x=>x.trim()).filter(Boolean)), ...starter.map(lesson=>({sql:'INSERT OR IGNORE INTO content VALUES(?,?)',args:[lesson.id,JSON.stringify(lesson)]}))];
  await batch(statements);
  if(!postgresEnabled())await seedSchoolDemo(defaults,passwordHash);
 }
@@ -71,6 +76,63 @@ async function session(res,uid,remember=true){
  const token=id();
  await run('INSERT INTO sessions VALUES(?,?,?)',hash(token),uid,Date.now()+(remember?30*86400000:12*3600000));
  res.setHeader('Set-Cookie','lugha='+token+'; Path=/; HttpOnly; SameSite=Lax'+(remember?'; Max-Age=2592000':'')+((process.env.LUGHA_HTTPS==='1'||process.env.VERCEL)?'; Secure':''));
+}
+/* ---- OpenRouter key pool: OPENROUTER_API_KEYS="k1,k2,k3" (or one OPENROUTER_API_KEY). Calls rotate between keys and fail over. ---- */
+function orKeys(){return String(process.env.OPENROUTER_API_KEYS||process.env.OPENROUTER_API_KEY||'').split(',').map(x=>x.trim()).filter(Boolean);}
+let orTurn=0;
+function orKey(){const keys=orKeys();return keys.length?keys[orTurn++%keys.length]:'';}
+/* One chat call with automatic key rotation and model fallback. Returns the text of the reply. */
+async function orChat(messages,{max=700,json=false,models,pdf=false}={}){
+ const keys=orKeys();
+ if(!keys.length)throw Object.assign(new Error('AI is not set up on the server yet.'),{status:503});
+ const list=models||[process.env.OPENROUTER_CALL_MODEL||'anthropic/claude-haiku-5.5',process.env.OPENROUTER_MODEL||'google/gemini-2.5-flash-lite'];
+ let last=0;
+ for(const model of list){
+  for(let k=0;k<keys.length;k++){
+   const key=keys[(orTurn++)%keys.length];
+   let r;
+   try{
+    r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},signal:AbortSignal.timeout(pdf?90000:30000),body:JSON.stringify({model,max_tokens:max,reasoning:{enabled:false},...(json?{response_format:{type:'json_object'}}:{}),...(pdf?{plugins:[{id:'file-parser',pdf:{engine:'mistral-ocr'}}]}:{}),messages})});
+   }catch{last=599;continue;}
+   if(r.ok){const out=(await r.json()).choices?.[0]?.message?.content;if(out)return out;last=502;continue;}
+   last=r.status;
+   if(r.status===429||r.status===401||r.status===402||r.status===403)continue; // try the next key
+   break; // this model rejected the request: try the next model
+  }
+ }
+ throw Object.assign(new Error(last===429?'The assistant is busy. Try again in a moment.':'The assistant could not answer right now.'),{status:502});
+}
+/* ---- picture vetting: find candidates, then an AI reviewer looks at each one and must approve it ---- */
+const WIKI_HEADERS={'User-Agent':'LUGHA-school-app/1.0 (educational)'};
+async function wikiJson(url){const r=await fetch(url,{headers:WIKI_HEADERS,signal:AbortSignal.timeout(6000)});return r.ok?await r.json():null;}
+async function pictureCandidates(q){
+ const urls=[];
+ const add=u=>{try{const x=new URL(u);if(x.protocol==='https:'&&['upload.wikimedia.org','thumb.wikimedia.org'].includes(x.hostname)&&!urls.includes(u))urls.push(u);}catch{/* skip */}};
+ const summary=await wikiJson('https://en.wikipedia.org/api/rest_v1/page/summary/'+encodeURIComponent(q.replace(/ /g,'_'))+'?redirect=true').catch(()=>null);
+ if(summary?.type==='standard'&&summary.thumbnail?.source)add(summary.thumbnail.source);
+ const found=await wikiJson('https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch='+encodeURIComponent(q)+'&gsrlimit=3&gsrnamespace=0&prop=pageimages&piprop=thumbnail&pithumbsize=480&format=json&origin=*').catch(()=>null);
+ Object.values(found?.query?.pages||{}).sort((x,y)=>(x.index||9)-(y.index||9)).forEach(p=>p?.thumbnail?.source&&add(p.thumbnail.source));
+ return urls.slice(0,3);
+}
+async function vetPicture(q,topic){
+ let settled=true;
+ try{
+  for(const url of await pictureCandidates(q)){
+   const r=await fetch(url,{headers:WIKI_HEADERS,signal:AbortSignal.timeout(7000)}).catch(()=>null);
+   if(!r?.ok)continue;
+   const type=(r.headers.get('content-type')||'').split(';')[0],buf=Buffer.from(await r.arrayBuffer());
+   if(!/^image\/(jpeg|png|webp)$/.test(type)||buf.length>600000)continue;
+   const uri='data:'+type+';base64,'+buf.toString('base64');
+   let verdict;
+   try{
+    verdict=await orChat([{role:'system',content:'You are a strict child-safety reviewer for a school learning app (students aged 5 to 17). Decide whether ONE picture may be shown next to a vocabulary word. Approve ONLY if ALL are true: (1) it clearly and literally shows what the word means, in a simple way a child understands; (2) it is wholesome and calm: no violence, weapons, injury, death, skeletons, corpses, thin or suffering people, nudity, sexual or suggestive content, drugs, alcohol, gambling, scary or disturbing art or sculptures, politics, war, religious controversy, adverts or brands, memes; (3) it is a clear photograph or simple illustration, not a map, chart, screenshot, collage or painting of a battle. If you have ANY doubt, reject. Reply ONLY with JSON: {"approve":true,"reason":"short"} or {"approve":false,"reason":"short"}.'},{role:'user',content:[{type:'text',text:'Word: "'+q+'". Lesson topic: "'+(topic||'Arabic vocabulary')+'". May this picture be shown to students?'},{type:'image_url',image_url:{url:uri}}]}],{max:120,json:true});
+   }catch{settled=false;continue;} // could not review: do not show it, and try again later
+   let ok=false;
+   try{ok=JSON.parse(String(verdict).replace(/^```(?:json)?|```$/g,'').trim()).approve===true;}catch{ok=false;}
+   if(ok)return {settled:true,result:{data:uri,vetted:true,credit:'Image from Wikipedia, checked for school use'}};
+  }
+ }catch{settled=false;}
+ return {settled,result:{data:null}};
 }
 async function limit(key,max,ms){
  const now=Date.now();
@@ -140,7 +202,7 @@ async function state(user){
  ];
  const week=weekOf(Date.now());
  const weeklyCount=activity.filter(x=>x.kind==='lesson'&&weekOf(x.at)===week).length;
- return {viewing:await query('SELECT lesson,slide,visited,completed_at FROM lesson_viewing WHERE uid=?',user.id),arcadeBests,weeklyCount,week,journeys:await query('SELECT lesson,score,accuracy,completed_at FROM learning_journeys WHERE uid=? AND completed_at IS NOT NULL ORDER BY completed_at DESC LIMIT 30',user.id),profile:await effectiveProfile(user),role:user.role,demo:!!user.demo||user.id.startsWith('demo-'),guest:!user.email,activity,completed,bosses,days:[...past],streak,longest,frozenDays:[...frozen],freezes,freezeCost:FREEZE_COST,maxFreezes:MAX_FREEZES,atRisk:streak>0&&!past.has(today()),today:today(),friendRequests:user.email&&user.role==='student'?await pendingRequestCount(user.id):0,todayXp,weekXp,dailyGoal:GOALS.includes(savedGoal)?savedGoal:20,mastery,xp,gems,level,next:ranks[level+1]||null,base:ranks[level],achievements,inventory:(await query('SELECT item FROM inventory WHERE uid=?',user.id)).map(x=>x.item),study:await query('SELECT lesson,at FROM study WHERE uid=? ORDER BY at DESC',user.id),daily:activity.some(x=>x.key==='quest:'+today()),dailyCount:activity.filter(x=>x.kind==='lesson'&&dayOf(x.at)===today()).length,ai:!!(process.env.GEMINI_API_KEY||process.env.OPENROUTER_API_KEY)};
+ return {viewing:await query('SELECT lesson,slide,visited,completed_at FROM lesson_viewing WHERE uid=?',user.id),arcadeBests,weeklyCount,week,journeys:await query('SELECT lesson,score,accuracy,completed_at FROM learning_journeys WHERE uid=? AND completed_at IS NOT NULL ORDER BY completed_at DESC LIMIT 30',user.id),profile:await effectiveProfile(user),role:user.role,demo:!!user.demo||user.id.startsWith('demo-'),guest:!user.email,activity,completed,bosses,days:[...past],streak,longest,frozenDays:[...frozen],freezes,freezeCost:FREEZE_COST,maxFreezes:MAX_FREEZES,atRisk:streak>0&&!past.has(today()),today:today(),friendRequests:user.email&&user.role==='student'?await pendingRequestCount(user.id):0,todayXp,weekXp,dailyGoal:GOALS.includes(savedGoal)?savedGoal:20,mastery,xp,gems,level,next:ranks[level+1]||null,base:ranks[level],achievements,inventory:(await query('SELECT item FROM inventory WHERE uid=?',user.id)).map(x=>x.item),study:await query('SELECT lesson,at FROM study WHERE uid=? ORDER BY at DESC',user.id),daily:activity.some(x=>x.key==='quest:'+today()),dailyCount:activity.filter(x=>x.kind==='lesson'&&dayOf(x.at)===today()).length,ai:!!(process.env.GEMINI_API_KEY||orKeys().length)};
 }
 async function openWorld(uid,index){
  return index===0||!!(await one('SELECT 1 FROM activity WHERE uid=? AND key=?',uid,'boss:'+(index-1)));
@@ -321,7 +383,11 @@ export async function api(req,res,path){
  const uploading=path==='/api/pronunciations';
  if(uploading&&(!user?.email||user.role!=='teacher'))fail(403,'Teacher permissions required.');
  if(uploading)await limit('pronunciation:'+user.id,6,60000);
- const body=await bodyOf(req,uploading?2050000:65536);
+ const studioPost=path.startsWith('/api/studio/')||path==='/api/courses/published';
+ if(studioPost&&!user)fail(401,'Sign in to continue.');
+ if(path==='/api/studio/generate'&&user.role!=='teacher')fail(403,'Teacher permissions required.');
+ const body=await bodyOf(req,uploading?2050000:path==='/api/studio/generate'?9000000:65536);
+ if(studioPost)return studio(path,body,user,{limit,orChat,effectiveProfile});
  if(uploading){
   if(!postgresEnabled())fail(503,'Connect Supabase to upload teacher recordings.');
   return uploadPronunciation(user,body,id(),fail);
@@ -397,6 +463,39 @@ export async function api(req,res,path){
   await run('DELETE FROM sessions WHERE token=?',hash(token));
   res.setHeader('Set-Cookie','lugha=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'+((process.env.LUGHA_HTTPS==='1'||process.env.VERCEL)?'; Secure':''));
   return null;
+ }
+ if(path==='/api/settings/public')return publicSettings();
+ if(ADMIN_PATHS.has(path))return adminTools(path,body,user,{fail,limit,passwordHash,id,defaults,gradeList:GRADE_LIST});
+ if(path==='/api/ask'){
+  if(!user)fail(401,'Start a session first.');
+  if(user.role!=='student')fail(403,'The study helper is for students.');
+  if(!(await getSettings()).layla)fail(503,'The study helper is switched off by your school.');
+  if(!orKeys().length)fail(503,'The study helper needs an AI key on the server.');
+  if(user.email===null){await limit('ask-guests',150,3600000);await limit('ask-guest:'+user.id,20,3600000);}
+  await limit('ask:'+user.id,12,60000);
+  const turns=(Array.isArray(body.history)?body.history:[]).slice(-10).filter(t=>['user','model'].includes(t?.role)&&text(t?.text,600)).map(t=>({role:t.role==='model'?'assistant':'user',content:text(t.text,600)}));
+  if(!turns.length||turns.at(-1).role!=='user')fail(400,'Ask a question first.');
+  const title=text(body.title,120),context=text(body.context,6000);
+  const profile=await effectiveProfile(user),tier=tierFor(profile);
+  const system='You are Layla, a calm, friendly study helper for a school student ('+(profile.grade||'Grade 5')+') learning Arabic. The student is working through the course "'+title+'". Course material (your main source):\n'+context+'\n\nHelp with doubts about this material and about Arabic in general. Keep answers short (under 120 words), clear and kind. Show Arabic with diacritics, then a transliteration and the English meaning when you give Arabic. '+(Number(tier.index)<=1?'Use very simple English. ':'')+'If the question is not about learning, steer back politely. Never ask for or repeat personal details. Do not use emoji. Write plain text, no markdown headings.';
+  const reply=await orChat([{role:'system',content:system},...turns],{max:500});
+  return {reply:text(reply,1800)};
+ }
+ if(path==='/api/image'){
+  /* Topic pictures, safe by design: nothing is shown unless an AI reviewer has LOOKED at the exact picture and approved it.
+     Fails closed: any doubt, error or missing AI key means no picture. Decisions are remembered, so each word is judged once. */
+  if(process.env.LUGHA_WEB_IMAGES==='0'||!orKeys().length||!(await getSettings()).pictures)return {data:null};
+  await limit('img:'+req.socket.remoteAddress,90,60000);
+  const q=text(body.q,50).replace(/\([^)]*\)/g,' ').replace(/[^\p{L}\s'-]/gu,' ').replace(/\s+/g,' ').trim();
+  const topic=text(body.topic,80).replace(/[^\p{L}\p{N}\s'-]/gu,' ').trim();
+  if(!q||!/^[\p{Script=Latin}\s'-]+$/u.test(q))return {data:null};
+  if(/\b(hunger|hungry|starv\w*|death|die|died|dead|kill\w*|war|wars|blind|deaf|disab\w*|sick|ill|illness|pain|blood|accident|crash|police|fire|gun|weapon\w*|alcohol|drug\w*|smok\w*|bomb\w*|prison|jail|slave\w*|fight\w*)\b/i.test(q))return {data:null};
+  const cache=globalThis.__lughaVetted??=new Map(),key=q.toLowerCase();
+  if(cache.has(key))return cache.get(key);
+  await limit('img-new',250,3600000);
+  const out=await vetPicture(q,topic);
+  if(out.settled){if(cache.size>=600)cache.delete(cache.keys().next().value);cache.set(key,out.result);}
+  return out.result;
  }
  if(path==='/api/tts'){
   if(!user)fail(401,'Sign in or continue as a guest first.');
@@ -528,8 +627,15 @@ export async function api(req,res,path){
   return state(await one('SELECT * FROM users WHERE id=?',user.id));
  });
  if(path==='/api/tutor'){
-  if(!process.env.GEMINI_API_KEY&&!process.env.OPENROUTER_API_KEY)fail(503,'Layla needs an OpenRouter or Gemini key. Guided Practice is available now.');
-  if(user.role!=='student'||user.email===null)fail(403,'Sign in as a student to use Layla.');
+  if(!process.env.GEMINI_API_KEY&&!orKeys().length)fail(503,'Layla needs an OpenRouter or Gemini key. Guided Practice is available now.');
+  if(!user)fail(401,'Start a session first.');
+  if(user.role!=='student')fail(403,'Sign in as a student to use Layla.');
+  /* Guests (and demo accounts) may use the side chatbot only, with tight limits so strangers cannot run up the bill. */
+  if(user.email===null){
+   if(body.assistant!=='smartarabic')fail(403,'Sign in as a student to use Layla.');
+   await limit('ai-guests',150,3600000);
+   await limit('ai-guest:'+user.id,15,3600000);
+  }
   await limit('ai:'+user.id,8,60000);
   const history=Array.isArray(body.history)?body.history.slice(-10):[];
   const contents=history.filter(turn=>['user','model'].includes(turn?.role)&&text(turn?.text,600)).map(turn=>({role:turn.role,parts:[{text:text(turn.text,600)}]}));
@@ -537,14 +643,14 @@ export async function api(req,res,path){
   const profile=await effectiveProfile(user), model=process.env.GEMINI_MODEL||'gemini-3.5-flash-lite';
   if(!/^[\w.-]+$/.test(model))fail(503,'The tutor model is configured incorrectly.');
   const smartArabic=body.assistant==='smartarabic';
-  const instruction='You are '+(smartArabic?'SmartArabic':'Layla')+', an age-appropriate Modern Standard Arabic tutor. Only discuss learning Arabic. Never ask for identifying information or repeat sensitive information. Explain gently in short steps, one question at a time. Always answer in BOTH English and Arabic: write the English explanation in reply, and always fill arabic with the Arabic version (with diacritics), plus transliteration and translation. Include diacritics in Arabic and plain English explanations. Proficiency: '+profile.level+'. '+(profile.simplified?'Use plain words and one instruction per reply. ':'Use short, friendly explanations. ')+(smartArabic?'Use original examples. Do not provide answers or hints to active LUGHA games or quizzes.':'Offer a short written example. Scenario: '+(tutorTopics[Number(body.topic)]?.title||scenes[Number(body.scene)]?.[0]||scenes[0][0])+'.');
+  const instruction='You are '+(smartArabic?'SmartArabic':'Layla')+', an age-appropriate Modern Standard Arabic tutor. Only discuss learning Arabic. Never ask for identifying information or repeat sensitive information. Explain gently in short steps, one question at a time. Always answer in BOTH English and Arabic: write the English explanation in reply, and always fill arabic with the Arabic version (with diacritics), plus transliteration and translation. Include diacritics in Arabic and plain English explanations. Proficiency: '+profile.level+'. '+(profile.simplified?'Use plain words and one instruction per reply. ':'Use short, friendly explanations. ')+(smartArabic?'Use original examples. Do not provide answers or hints to active LUGHA games or quizzes. You may also tell students where things are in LUGHA, briefly and kindly. Where things are in LUGHA: Learn = the lesson path; Teachings = the school’s own lessons by grade; Call a Friend = a live voice conversation with a character; Adventure = 30 platform worlds; AI Tutor = guided conversation with Layla; Writing Lab = letter tracing; Friends & League = friends, streaks and the weekly league; My Progress = XP and achievements; Settings = text size, contrast and motion. For ordinary chat or greetings, reply warmly and bring it back to Arabic.':'Offer a short written example. Scenario: '+(tutorTopics[Number(body.topic)]?.title||scenes[Number(body.scene)]?.[0]||scenes[0][0])+'.');
   let response;
-  if(process.env.OPENROUTER_API_KEY){
-   const orModel=process.env.OPENROUTER_MODEL||'google/gemini-2.5-flash-lite';
+  if(orKeys().length){
+   const orModel=process.env.OPENROUTER_MODEL||'anthropic/claude-haiku-5.5';
    if(!/^[\w.:\/-]+$/.test(orModel))fail(503,'The tutor model is configured incorrectly.');
    let r;
    try{
-    r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+process.env.OPENROUTER_API_KEY},signal:AbortSignal.timeout(30000),body:JSON.stringify({model:orModel,max_tokens:650,response_format:{type:'json_object'},messages:[{role:'system',content:instruction+' Respond ONLY with a JSON object with keys: reply (string, English explanation), arabic (string, REQUIRED, Arabic with diacritics), transliteration (string, REQUIRED), translation (string, REQUIRED).'},...contents.map(c=>({role:c.role==='model'?'assistant':'user',content:c.parts[0].text}))]})});
+    r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+orKey()},signal:AbortSignal.timeout(30000),body:JSON.stringify({model:orModel,max_tokens:900,reasoning:{enabled:false},response_format:{type:'json_object'},messages:[{role:'system',content:instruction+' Respond ONLY with a JSON object with keys: reply (string, English explanation), arabic (string, REQUIRED, Arabic with diacritics), transliteration (string, REQUIRED), translation (string, REQUIRED).'},...contents.map(c=>({role:c.role==='model'?'assistant':'user',content:c.parts[0].text}))]})});
    }catch{fail(502,'Layla could not connect. Guided Practice is still available.');}
    if(!r.ok)fail(502,r.status===429?'Layla has reached its service quota. Try again later.':'Layla is unavailable. Check the server model and key.');
    const orReply=(await r.json()).choices?.[0]?.message?.content;
@@ -562,6 +668,62 @@ export async function api(req,res,path){
   try{card=JSON.parse(reply);}catch{fail(502,'Layla returned an unreadable response. Please try again.');}
   if(!text(card?.reply,1000))fail(502,'Layla returned an empty response.');
   return {reply:text(card.reply,1000),arabic:text(card.arabic,400),transliteration:text(card.transliteration,400),translation:text(card.translation,400)};
+ }
+ if(path==='/api/call'){
+  if(!user)fail(401,'Sign in or continue as a guest first.');
+  if(user.role!=='student'||user.email===null)fail(403,'Sign in as a student to make a call.');
+  const scene=sceneById(text(body.scene,20)),who=characterById(text(body.character,20));
+  const turns=(Array.isArray(body.history)?body.history:[]).slice(-12).filter(t=>['user','model'].includes(t?.role)&&text(t?.text,500)).map(t=>({role:t.role,text:text(t.text,500)}));
+  if(!turns.length)return {reply:scene.open.ar,transliteration:scene.open.tr,translation:scene.open.en,tip:'',suggestions:scene.hints,mood:'happy'};
+  if(turns.at(-1).role!=='user')fail(400,'Say something first.');
+  const convo=turns[0].role==='model'?[{role:'user',text:'(The call just connected.)'},...turns]:turns;
+  if(!orKeys().length&&!process.env.GEMINI_API_KEY)fail(503,'Calls need an OpenRouter or Gemini key on the server.');
+  await limit('call:'+user.id,14,60000);
+  const profile=await effectiveProfile(user),tier=tierFor(profile);
+  const level=['Use only 2 to 4 very simple words per sentence (single words and short greetings).','Use short, simple sentences with common words.','Use simple everyday sentences.','Use natural everyday sentences; present, past and simple future are fine.'][Math.min(3,Number(tier.index)||0)];
+  const system='You are '+who.name+', a '+who.style+' character in the LUGHA Arabic learning app, on a friendly live voice call with a school student ('+(profile.grade||'Grade 5')+'). Scene: '+scene.title+' - the student and you '+scene.goal+'. Speak Modern Standard Arabic with full diacritics. '+level+' Keep every reply to 1 or 2 short sentences and end with ONE easy question so the student keeps talking. The student may answer in Arabic or in English, and speech recognition may mishear, so be forgiving and guess what they meant. If they used English, answer in Arabic and put the Arabic they could say into suggestions. Always check the latest Arabic the student said for grammar or word mistakes (for example a verb that does not match the pronoun). If there is one, set tip to a short, kind English correction that shows the right Arabic (for example: say X instead of Y); if it is correct, tip is an empty string. Always write the reply with full diacritics. Stay in the scene and in character; if asked about anything unrelated to learning Arabic in this scene, kindly steer back. Never ask for or repeat personal details (surname, address, school name, phone number, photos). Respond ONLY with a JSON object with keys: reply (Arabic, spoken aloud), transliteration (Latin letters), translation (English), tip (string), suggestions (array of up to 3 objects {ar,tr,en}: short things the student could say next), mood (one of happy, idle, sad).';
+  let raw;
+  try{
+   if(orKeys().length){
+    const models=[process.env.OPENROUTER_CALL_MODEL||'anthropic/claude-haiku-5.5',process.env.OPENROUTER_MODEL||'google/gemini-2.5-flash-lite'];
+    if(models.some(m=>!/^[\w.:\/~-]+$/.test(m)))fail(503,'The call model is configured incorrectly.');
+    let r;
+    for(const orModel of models){
+     r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+orKey()},signal:AbortSignal.timeout(25000),body:JSON.stringify({model:orModel,max_tokens:900,reasoning:{enabled:false},response_format:{type:'json_object'},messages:[{role:'system',content:system},...convo.map((t,n)=>({role:t.role==='model'?'assistant':'user',content:n===convo.length-1?'The student just said: "'+t.text+'". Respond to exactly this, in character, as the JSON object.':t.text}))]})});
+     if(r.ok||r.status===429)break;
+    }
+    if(!r.ok)fail(502,r.status===429?'The call line is busy. Try again in a moment.':'The call could not connect. Check the server model and key.');
+    raw=(await r.json()).choices?.[0]?.message?.content;
+   }else{
+    const model=process.env.GEMINI_MODEL||'gemini-3.5-flash-lite';
+    if(!/^[\w.-]+$/.test(model))fail(503,'The call model is configured incorrectly.');
+    const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':process.env.GEMINI_API_KEY},signal:AbortSignal.timeout(25000),body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:convo.map(t=>({role:t.role,parts:[{text:t.text}]})),generationConfig:{responseMimeType:'application/json',maxOutputTokens:700}})});
+    if(!r.ok)fail(502,r.status===429?'The call line is busy. Try again in a moment.':'The call could not connect. Check the server model and key.');
+    raw=(await r.json()).candidates?.[0]?.content?.parts?.filter(x=>!x.thought).map(x=>x.text).join(' ');
+   }
+  }catch(error){if(error?.status)throw error;fail(502,'The call dropped. Check your connection and try again.');}
+  let card;
+  try{card=JSON.parse(String(raw||'').replace(/^```(?:json)?|```$/g,'').trim());}catch{fail(502,'The call was unclear. Please say that again.');}
+  if(!text(card?.reply,400))fail(502,'The call was unclear. Please say that again.');
+  const suggestions=(Array.isArray(card.suggestions)?card.suggestions:[]).slice(0,3).map(x=>({ar:text(x?.ar,80),tr:text(x?.tr,100),en:text(x?.en,100)})).filter(x=>x.ar);
+  return {reply:text(card.reply,400),transliteration:text(card.transliteration,400),translation:text(card.translation,400),tip:text(card.tip,240),suggestions,mood:['happy','idle','sad'].includes(card.mood)?card.mood:'happy'};
+ }
+ if(path==='/api/teaching/complete'){
+  if(user?.role!=='student'||!user.email)fail(403,'Sign in as a student to save your progress.');
+  await limit('teach-done:'+user.id,20,60000);
+  const lesson=text(body.id,40),total=Math.min(40,Math.max(1,Number.parseInt(body.total,10)||1)),right=Math.min(total,Math.max(0,Number.parseInt(body.correct,10)||0));
+  if(!teachingIds.includes(lesson))fail(404,'Unknown teaching.');
+  const earned=await award(user.id,'teach:'+lesson+':'+today(),'arcade','teach:'+lesson,25+Math.min(30,right*3),Math.min(5,Math.floor(right/3)),Math.round(100*right/total));
+  return {earned,state:await state(await one('SELECT * FROM users WHERE id=?',user.id))};
+ }
+ if(path==='/api/call/complete'){
+  if(user?.role!=='student'||!user.email)fail(403,'Sign in as a student to make a call.');
+  await limit('call-done:'+user.id,10,60000);
+  const scene=sceneById(text(body.scene,20)),spoken=Math.min(20,Math.max(0,Number.parseInt(body.turns,10)||0));
+  const current=await state(await one('SELECT * FROM users WHERE id=?',user.id));
+  if(spoken<3)return {earned:false,state:current};
+  const earned=await award(user.id,'call:'+scene.id+':'+today(),'arcade','call:'+scene.id,20+Math.min(20,spoken*2),Math.min(5,Math.floor(spoken/2)),null);
+  return {earned,state:await state(await one('SELECT * FROM users WHERE id=?',user.id))};
  }
  if(path==='/api/join'){
   const room=await one('SELECT id FROM classrooms WHERE id=?',text(body.code,20).toUpperCase());
@@ -648,6 +810,7 @@ export async function api(req,res,path){
   const target=email?await one('SELECT * FROM users WHERE email=? AND role=?',email,'student'):null;
   if(!target)fail(404,'No student account has that email.');
   await run('UPDATE users SET profile=? WHERE id=?',JSON.stringify({...JSON.parse(target.profile),grade:body.grade}),target.id);
+  await run('INSERT INTO admin_log(at,admin,action,target) VALUES(?,?,?,?)',new Date().toISOString(),user.email||user.id,'set grade to '+body.grade,email).catch(()=>{});
   return {saved:true};
  }
  if(path==='/api/admin/lesson'){

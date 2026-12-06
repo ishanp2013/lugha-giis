@@ -82,7 +82,7 @@ export function createPlayZone({ escape }) {
   return `<div class="pz">
    <section class="pz-hero" aria-label="Play Zone">
     <div class="pz-hero-text"><span class="pz-kicker">Play Zone</span><h1>Learn Arabic by playing</h1><p>Arcade cabinets, brain games and short stories. Every game teaches real Arabic, so every minute counts.</p>
-     <div class="pz-actions"><a class="btn" href="#arcade/${featured[0]}">▶ Game of the day</a><button type="button" class="btn outline" data-action="pzsurprise">🎲 Surprise me</button></div>
+     <div class="pz-actions"><a class="btn" href="#arcade/${featured[0]}">▶ Game of the day</a><a class="btn outline" href="#call">📞 Call a friend</a><button type="button" class="btn outline" data-action="pzsurprise">🎲 Surprise me</button></div>
      <div class="pz-stats"><span><b>${played}</b> games played</span><span><b>${compact(bestScore)}</b> best score</span><span><b>${stories}</b> stories finished</span></div></div>
     <div class="pz-cast" aria-hidden="true"><span class="c1">${jamal('happy', 92)}</span><span class="c2">${saqr('happy', 100)}</span><span class="c3">${hudhud('happy', 88)}</span><span class="c4">${noor('happy', 104)}</span></div>
     <i class="pz-bubble b1" aria-hidden="true">🎮</i><i class="pz-bubble b2" aria-hidden="true">⭐</i><i class="pz-bubble b3" aria-hidden="true">ع</i><i class="pz-bubble b4" aria-hidden="true">🧩</i>
