@@ -220,7 +220,7 @@ function activityPage(){
  return '<section class="panel activity"><p class="label">'+escape(title)+'</p><h2>Question '+(r.position+1)+' of '+r.total+'</h2>'+checkpointTrail(r)+(r.combo>=2?'<div class="combo-badge">Combo ×'+r.combo+'</div>':'')+(r.kind==='game'&&dash?'<div class="progress-track" aria-hidden="true"><span style="left:'+r.position*90/r.total+'%">'+(Number(r.target)===6?'🦊':'💎')+'</span></div>':'')+'<p>'+ (q.ar?rich(q.prompt):escape(q.prompt))+'</p>'+controls+(r.feedback?'<div class="feedback '+(r.correct?'good':'')+'" role="status">'+escape(r.feedback)+'</div>':'')+'</section>';
 }
 function canvas(value){
- return '<div class="canvas-wrap"><div class="trace-guide" lang="ar" dir="rtl" aria-hidden="true">'+escape(value)+'</div><canvas id="canvas" width="800" height="265" aria-label="Freehand writing area. Use the text alternative if you prefer."></canvas></div><div class="row keypad">'+btn('Undo stroke','undo-stroke','outline small')+btn('Clear canvas','clear-stroke','outline small')+'</div><label>Keyboard alternative<input id="typed-ar" lang="ar" dir="rtl" autocomplete="off"></label>';
+ return '<div class="canvas-wrap"><div class="trace-guide" lang="ar" dir="rtl" aria-hidden="true">'+escape(value)+'</div><canvas id="canvas" width="800" height="265" aria-label="Freehand writing area. Use the text alternative if you prefer."></canvas></div><div class="row keypad">'+btn('Undo stroke','undo-stroke','outline small')+btn('Clear canvas','clear-stroke','outline small')+btn('Check my trace','check-trace','small')+'</div><div id="trace-result" class="trace-result" role="status" aria-live="polite"></div><label>Keyboard alternative<input id="typed-ar" lang="ar" dir="rtl" autocomplete="off"></label>';
 }
 let strokes=[];
 function mountCanvas(){
@@ -240,6 +240,37 @@ function mountCanvas(){
   }
  }
  c.paint=paint;
+}
+function checkTrace(){
+ const c=$('#canvas'),guide=$('.trace-guide'),typed=$('#typed-ar')?.value.trim()||'';
+ const list=lessons.flatMap(x=>x.items),item=list[writing.index]||list[0];
+ let target=(guide?.textContent||'').trim()||(route==='writing'&&item?item.ar:'');
+ const strip=t=>t.normalize('NFKD').replace(/[ً-ٰٟs]/g,'');
+ if(!strokes.length){
+  if(typed&&target)return strip(typed)===strip(target)?{ok:true,msg:'Correct. What you typed matches the model.'}:{ok:false,msg:'Not quite. Listen again and compare the letters you typed.'};
+  throw Error('Trace the model or type your answer first.');
+ }
+ if(!target)return {ok:true,msg:'Nice writing. Reveal the guide to compare it.'};
+ const r=c.getBoundingClientRect(),W=Math.round(r.width),H=Math.round(r.height),sx=W/c.width,sy=H/c.height;
+ const cs=getComputedStyle(guide),font=cs.fontSize+' '+cs.fontFamily;
+ const mk=()=>{const o=document.createElement('canvas');o.width=W;o.height=H;return o;};
+ const px=o=>o.getContext('2d').getImageData(0,0,W,H).data;
+ const ink=(w,dx=0,dy=0)=>{const o=mk(),x=o.getContext('2d');x.lineCap='round';x.lineJoin='round';x.lineWidth=w;x.strokeStyle=x.fillStyle='#000';
+  for(const pts of strokes){x.beginPath();pts.forEach(([a,b],i)=>i?x.lineTo(a*sx,b*sy):x.moveTo(a*sx,b*sy));if(pts.length===1){x.arc(pts[0][0]*sx,pts[0][1]*sy,w/2,0,7);x.fill();}else x.stroke();}return o;};
+ const text=(w,dx,dy)=>{const o=mk(),x=o.getContext('2d');x.font=font;x.direction='rtl';x.textAlign='center';x.textBaseline='middle';x.fillStyle=x.strokeStyle='#000';x.lineJoin='round';x.lineWidth=w;if(w)x.strokeText(target,W/2+dx,H/2+dy);x.fillText(target,W/2+dx,H/2+dy);return o;};
+ const U=px(ink(7)),UD=px(ink(20));
+ let best=null,nU=0;for(let i=3;i<U.length;i+=4)if(U[i]>40)nU++;
+ for(let dx=-12;dx<=12;dx+=4)for(let dy=-12;dy<=12;dy+=4){
+  const G=px(text(0,dx,dy)),GD=px(text(20,dx,dy));let nG=0,cov=0,hit=0;
+  for(let i=3;i<G.length;i+=4){if(G[i]>40){nG++;if(UD[i]>40)cov++;}if(U[i]>40&&GD[i]>40)hit++;}
+  const coverage=nG?cov/nG:0,precision=nU?hit/nU:0,score=coverage*0.6+precision*0.4;
+  if(!best||score>best.score)best={coverage,precision,score};
+ }
+ const c1=Math.round(best.coverage*100),p1=Math.round(best.precision*100);
+ if(best.coverage>=0.75&&best.precision>=0.7)return {ok:true,msg:'Great trace. You covered '+c1+'% of the letter and stayed on the line.'};
+ if(best.coverage<0.75&&best.precision>=0.7)return {ok:false,msg:'Almost. You stayed on the line but missed parts of the letter ('+c1+'% covered). Trace the whole shape.'};
+ if(best.precision<0.7&&best.coverage>=0.75)return {ok:false,msg:'Close. You covered the letter, but some strokes went off the guide. Undo and trace more slowly.'};
+ return {ok:false,msg:'Not yet. Your trace does not match the guide ('+c1+'% covered, '+p1+'% on the line). Clear and try again.'};
 }
 function writingPage(){
  const list=lessons.flatMap(x=>x.items),item=list[writing.index]||list[0];
@@ -710,6 +741,11 @@ async function action(name,raw){
   case 'checkmemory':await answer(JSON.stringify(round.pairs.map(pair=>pair.map(i=>round.next.options[i]).sort().join('|')).sort()));return;
   case 'undo-stroke':strokes.pop();$('#canvas')?.paint();return;
   case 'clear-stroke':strokes=[];$('#canvas')?.paint();return;
+  case 'check-trace':{
+   const out=checkTrace(),box=$('#trace-result');
+   if(box){box.className='trace-result '+(out.ok?'good':'bad');box.textContent=out.msg;}
+   return;
+  }
   case 'trace-answer':
    if(!strokes.length&&!$('#typed-ar')?.value.trim())throw Error('Trace the model or enter your writing first.');
    await answer('I reviewed my work');return;

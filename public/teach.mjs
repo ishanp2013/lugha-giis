@@ -162,17 +162,18 @@ export function mountTeach(root, ctx) {
   setLayla(null); setCrumb('');
   const state = getState(), grade = gradeNumber(state.profile?.grade), done = serverDone();
   let filter = 'all', search = '';
+  const mine = () => state.role === 'student' ? everything().filter(t => t.grade === grade) : everything();
   const draw = () => {
-   const list = everything().filter(t => (filter === 'all' || (filter === 'grade' ? t.grade === grade : filter === 'Textbook' ? t.source === 'Textbook' : filter === 'Teacher PPT' ? t.source === 'Teacher PPT' : t.source === 'Teacher course')) && (!search || (t.title + ' ' + t.titleAr + ' ' + (t.unit || '')).toLowerCase().includes(search)))
+   const list = mine().filter(t => (filter === 'all' || (filter === 'Textbook' ? t.source === 'Textbook' : filter === 'Teacher PPT' ? t.source === 'Teacher PPT' : t.source === 'Teacher course')) && (!search || (t.title + ' ' + t.titleAr + ' ' + (t.unit || '')).toLowerCase().includes(search)))
     .sort((a, b) => (a.grade === grade ? -1 : 0) - (b.grade === grade ? -1 : 0) || Math.abs(a.grade - grade) - Math.abs(b.grade - grade) || a.grade - b.grade);
-   const withProgress = everything().map(t => ({ t, n: buildCourse(t).length })).map(x => ({ ...x, pct: pctOf(x.t, x.n) })).filter(x => x.pct > 0 && x.pct < 100 && !done.has(x.t.id));
+   const withProgress = mine().map(t => ({ t, n: buildCourse(t).length })).map(x => ({ ...x, pct: pctOf(x.t, x.n) })).filter(x => x.pct > 0 && x.pct < 100 && !done.has(x.t.id));
    const recent = withProgress.sort((a, b) => (progressOf(b.t.id).opened || 0) - (progressOf(a.t.id).opened || 0))[0];
    const chip = (id, label) => `<button type="button" class="tb-chip" data-act="filter" data-f="${id}" aria-pressed="${filter === id}">${label}</button>`;
    const card = (t, i) => { const n = buildCourse(t).length, pct = done.has(t.id) ? 100 : pctOf(t, n); return `<a class="tb-card" href="#teach/${t.id}" style="--i:${i}">${tile(t)}<div class="tb-cbody"><div class="tb-tags"><span>Grade ${t.grade}</span><span>${t.source === 'Textbook' ? 'Textbook' : t.source === 'Teacher course' ? 'Teacher course' : 'Teacher slides'}</span>${t.review ? '<span class="tb-draft">Draft</span>' : ''}</div><h3>${escape(t.title)}</h3><p class="tb-ar" lang="ar" dir="rtl">${escape(t.titleAr)}</p><small>${n} topics · ${t.minutes} min</small><div class="tb-mini"><i style="width:${pct}%"></i></div></div></a>`; };
    root.innerHTML = `<div class="tb-page"><header class="tb-lhead"><h1>Learn</h1><p>Pick a course. Each one is split into short topics with a quick check after every idea.</p></header>
     ${recent ? `<a class="tb-resume" href="#teach/${recent.t.id}"><div><small>CONTINUE WHERE YOU LEFT OFF</small><strong>${escape(recent.t.title)}</strong><div class="tb-prog"><div class="tb-bar"><i style="width:${recent.pct}%"></i></div><b>${recent.pct}%</b></div></div><span class="tb-go">Continue</span></a>` : ''}
-    <div class="tb-tools"><input class="tb-search" type="search" placeholder="Search courses" aria-label="Search courses" value="${escape(search)}"><div class="tb-chips">${chip('all', 'All')}${chip('grade', 'My grade')}${chip('Textbook', 'Textbook')}${chip('Teacher PPT', 'Teacher slides')}${(published || []).length ? chip('Teacher course', 'From your teacher') : ''}</div></div>
-    ${list.length ? `<div class="tb-grid">${list.map(card).join('')}</div>` : '<p class="tb-empty">Nothing matches. Try another filter.</p>'}</div>`;
+    <div class="tb-tools"><input class="tb-search" type="search" placeholder="Search courses" aria-label="Search courses" value="${escape(search)}"><div class="tb-chips">${chip('all', 'All')}${chip('Textbook', 'Textbook')}${chip('Teacher PPT', 'Teacher slides')}${(published || []).length ? chip('Teacher course', 'From your teacher') : ''}</div></div>
+    ${list.length ? `<div class="tb-grid">${list.map(card).join('')}</div>` : '<p class="tb-empty">Nothing matches. There may be no courses for your grade yet, so check back soon.</p>'}</div>`;
    hydrate(root);
    const input = root.querySelector('.tb-search'); if (document.activeElement?.classList?.contains('tb-search')) { input.focus(); input.setSelectionRange(search.length, search.length); }
   };
