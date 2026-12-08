@@ -146,12 +146,12 @@ async function limit(key,max,ms){
  );
  if(counted.hits>max)fail(429,'Too many requests. Try again later.');
 }
-function settings(body,current){
+function settings(body,current,guest=false){
  const profile={...current};
  for(const [key,values] of Object.entries({mode:['Normal','Special','Dyslexia'],level:['Complete Beginner','Beginner','Intermediate','Advanced'],theme:['Light','Dark','Cream','High contrast'],avatar:['🦊','🌟','🌙','🐪','🌵'],minutes:[5,10,15,20],dailyGoal:GOALS})) if(values.includes(body[key]))profile[key]=body[key];
  for(const key of ['motion','sound','audioInstructions','simplified','readingFont','leaderboard','onboarded','discoverable'])if(typeof body[key]==='boolean')profile[key]=body[key];
  for(const [key,min,max] of [['english',85,145],['arabic',85,175],['spacing',1.3,2.3],['speed',.5,1.25],['videoSpeed',.5,1.5]])if(typeof body[key]==='number')profile[key]=Math.min(max,Math.max(min,body[key]));
- if(GRADE_LIST.includes(body.grade)&&!profile.grade)profile.grade=body.grade;
+ if(GRADE_LIST.includes(body.grade)&&(!profile.grade||guest))profile.grade=body.grade;
  if(text(body.name,32))profile.name=text(body.name,32);
  if(text(body.goal,80))profile.goal=text(body.goal,80);
  if(typeof body.arabicVoice==='string')profile.arabicVoice=text(body.arabicVoice,240);
@@ -518,7 +518,7 @@ export async function api(req,res,path){
   return new Response(audio,{headers:{'Content-Type':'audio/mpeg','Cache-Control':'private, max-age=86400'}});
  }
  if(path==='/api/settings'){
-  await run('UPDATE users SET profile=? WHERE id=?',JSON.stringify(settings(body,JSON.parse(user.profile))),user.id);
+  await run('UPDATE users SET profile=? WHERE id=?',JSON.stringify(settings(body,JSON.parse(user.profile),user.email===null)),user.id);
   return state(await one('SELECT * FROM users WHERE id=?',user.id));
  }
  if(path==='/api/study'){

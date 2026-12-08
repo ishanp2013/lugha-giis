@@ -16,6 +16,7 @@ import { createTeach, mountTeach } from './teach.mjs';
 import { mountStudio } from './studio.mjs';
 import { mountLayla } from './layla.mjs';
 import { mountAdmin } from './admin.mjs';
+import { PLACEMENT_QUESTIONS,levelFor,LEVEL_NOTES,savedPlacement,savePlacement,shuffled } from './placement.mjs';
 import { GRADES, DEFAULT_GRADE, tierFor } from './grade.mjs';
 import { worlds,games,ranks,cosmetics,alphabetLetters } from './content.mjs';
 const $=selector=>document.querySelector(selector);
@@ -272,6 +273,23 @@ function checkTrace(){
  if(best.precision<0.7&&best.coverage>=0.75)return {ok:false,msg:'Close. You covered the letter, but some strokes went off the guide. Undo and trace more slowly.'};
  return {ok:false,msg:'Not yet. Your trace does not match the guide ('+c1+'% covered, '+p1+'% on the line). Clear and try again.'};
 }
+let place={step:'grade',grade:5,i:0,points:0,qs:[]};
+function placementPage(){
+ const total=PLACEMENT_QUESTIONS.length;
+ if(place.step==='grade')return intro('Welcome to LUGHA','Answer '+total+' quick questions so we can find the right starting point. There is no pass or fail.')+'<div class="panel activity"><h2>Which grade are you in?</h2><div class="row place-grades">'+[1,2,3,4,5,6,7,8,9,10].map(n=>btn('Grade '+n,'placegrade:'+n,'outline')).join('')+'</div><p></p>'+btn('Skip for now','placeskip','subtle small')+'</div>';
+ if(place.step==='quiz'){
+  const q=place.qs[place.i];
+  return intro('Level check','Question '+(place.i+1)+' of '+total+'. Pick the best answer, or choose "I am not sure".')+'<div class="panel activity place-card"><div class="place-bar"><i style="width:'+Math.round(place.i/total*100)+'%"></i></div><p>'+escape(q.ask)+'</p><div class="place-prompt" lang="ar" dir="rtl">'+escape(q.prompt)+'</div>'+soundButtons(q.prompt)+'<div class="options">'+q.options.map((o,i)=>btn(escape(o),'placepick:'+i,'outline place-opt')).join('')+'</div><p></p>'+btn('I am not sure','placepick:-1','subtle small')+'</div>';
+ }
+ const level=levelFor(place.points);
+ return intro('Your starting level','Here is where we think you should begin.')+'<div class="panel activity place-card"><h2>'+escape(level)+'</h2><p>'+place.points+' of '+total+' correct · Grade '+place.grade+'</p><p>'+escape(LEVEL_NOTES[level])+'</p><div class="row">'+btn('Start learning','placedone')+btn('Retake the test','placeretry','outline')+'</div></div>';
+}
+async function applyPlacement(level){
+ const saved={grade:place.grade,level,at:Date.now()};
+ savePlacement(saved);
+ try{state=await api('settings',{level,grade:'Grade '+place.grade});}catch{/* grade may already be set; keep going */}
+ if(state?.profile){state.profile={...state.profile,level,grade:'Grade '+place.grade};}
+}
 function writingPage(){
  const list=lessons.flatMap(x=>x.items),item=list[writing.index]||list[0];
  return intro('Writing Lab','Trace a letter, write a word or try dictation. Compare your work with the guide to check it yourself.')+'<div class="panel activity"><div class="row">'+btn('Tracing','writingmode:trace',writing.dictation?'outline':'subtle')+btn('Dictation','writingmode:dictation',writing.dictation?'subtle':'outline')+btn('Previous exercise','writingprev','outline')+btn('Next exercise','writingnext','outline')+'</div><p>Exercise '+(writing.index+1)+' of '+list.length+'</p>'+(writing.dictation?soundButtons(item.ar)+btn('Reveal guide','reveal-writing','subtle small'):'<p>'+ar(item.ar)+' · '+escape(item.en)+'</p>'+soundButtons(item.ar))+canvas(writing.dictation&&!writing.reveal?'':item.ar)+'<div class="row keypad" aria-label="Arabic keyboard">'+alphabetLetters.map(x=>btn(ar(x),'key:'+encodeURIComponent(x),'outline small')).join('')+btn('Space','key:%20','outline small')+'</div>'+btn('Save self-assessment','save-writing:'+item.id)+'</div>';
@@ -492,7 +510,7 @@ function loginPage(){
  (mode==='login'?'<label class="check"><input name="remember" type="checkbox">Remember me on this device</label>':'')+
  '<p id="identity-error" role="alert" hidden></p><button class="btn identity-submit">'+(mode==='forgot'?'Send reset link':mode==='reset'?'Update password':gsgIcon('log-in',18)+' Sign In')+'</button></form>'+
  (mode==='login'?'<p><a href="#login/forgot">Forgot password?</a></p>':'<p><a href="#login/'+signInRole+'">Back to sign-in</a></p>')+
- '<div class="identity-divider">or explore at your pace</div>'+link('Continue as Guest <span aria-hidden="true">→</span>','home','outline identity-guest')+
+ '<div class="identity-divider">or explore at your pace</div>'+link('Continue as Guest <span aria-hidden="true">→</span>','placement','outline identity-guest')+
  (mode==='login'&&credentials&&!demoReturn?'<p class="identity-status"><strong>'+role[1]+' demo</strong><br>Username <code>'+credentials[0]+'</code><br>Password <code>'+credentials[1]+'</code></p>':'')+
  (preview&&!demoReturn?'<p class="identity-status" role="status">School accounts are temporarily unavailable.</p>':'')+'<p class="identity-note">Students, teachers and administrators each sign in with their own account.</p></section>';
 }
@@ -531,7 +549,7 @@ function render(){
  { const open=route==='lesson'?lessons.find(x=>x.id===args[0]):null; document.body.toggleAttribute('data-lesson',Boolean(open&&unlocked(open.world))); }
  apply();chrome();engage.celebrate(state);
  if(route!=='friends'){friendsData=null;friendQuery='';friendResults=undefined;}
- const views={home:state.role==='parent'?parentPage:state.role==='teacher'?teacherPage:state.role==='student'?learnHome:home,friends:()=>engage.friendsPage(state,friendsData,{q:friendQuery,results:friendResults}),learn:learnPage,adventure:adventurePage,call:callPage,teach:teachPage,studio:state.role==='teacher'?studioPage:null,gardens:gardensPage,world:worldPage,lesson:lessonPage,game:gamePage,arcade:arcadePage,about,report,login:loginPage,recover:loginPage,activity:activityPage,tutor:tutorPage,writing:writingPage,classroom:classroomPage,videos:videosPage,revision,progress:progressPage,materials,rewards,settings:settingsPage,parent:parentPage,teacher:state.role==='teacher'?teacherPage:null,admin:state.role==='admin'?adminPage:null,more:()=>intro('Explore LUGHA','Find a learning activity or manage your account.')+'<div class="grid two">'+nav.concat(state.role==='parent'?[['parent','Family progress','chart']]:state.role==='teacher'?[['teacher','Classrooms','chart']]:state.role==='admin'?[['admin','Content Studio','pen']]:[]).map(([url,title,symbol])=>link(icon(symbol)+' '+title,url,'outline')).join('')+'</div>'};
+ const views={home:state.role==='parent'?parentPage:state.role==='teacher'?teacherPage:state.role==='student'?learnHome:home,friends:()=>engage.friendsPage(state,friendsData,{q:friendQuery,results:friendResults}),learn:learnPage,adventure:adventurePage,call:callPage,teach:teachPage,studio:state.role==='teacher'?studioPage:null,gardens:gardensPage,world:worldPage,lesson:lessonPage,game:gamePage,arcade:arcadePage,about,report,login:loginPage,recover:loginPage,activity:activityPage,tutor:tutorPage,writing:writingPage,placement:placementPage,classroom:classroomPage,videos:videosPage,revision,progress:progressPage,materials,rewards,settings:settingsPage,parent:parentPage,teacher:state.role==='teacher'?teacherPage:null,admin:state.role==='admin'?adminPage:null,more:()=>intro('Explore LUGHA','Find a learning activity or manage your account.')+'<div class="grid two">'+nav.concat(state.role==='parent'?[['parent','Family progress','chart']]:state.role==='teacher'?[['teacher','Classrooms','chart']]:state.role==='admin'?[['admin','Content Studio','pen']]:[]).map(([url,title,symbol])=>link(icon(symbol)+' '+title,url,'outline')).join('')+'</div>'};
  disposeArcade();
  const demoBanner=state.demo?'<aside class="panel preview-banner"><strong>Demonstration account</strong><span>'+(demoReturn?'Practice scores and settings last until you refresh.':'Fictional records for testing.')+'</span></aside>':'';
  const previewBanner=preview&&!demoReturn?'<aside class="panel preview-banner" aria-label="Preview mode"><strong>Guest preview</strong><span>Explore lessons and play the Arcade. Scores and settings last until you refresh.</span></aside>':'';
@@ -673,6 +691,7 @@ function routeChange(){
  clearTimeout(tracking);stopAudio();recognition?.abort();
  main.classList.remove('tb-in');void main.offsetWidth;main.classList.add('tb-in');
  [route,...args]=(location.hash.slice(1)||(state.guest?'login/student':dashboards[state.role]||'home')).split('/');
+ if(route!=='placement')place={step:'grade',grade:5,i:0,points:0,qs:[]};
  if(['videos','arcade','game','games','arcade-games'].includes(route)){route='home';args=[];history.replaceState(null,'','#home');}
  if(route!=='arcade'||gameRun?.routeKey!==args.join('/'))gameRun=null;
  const request=++accountRequest;
@@ -707,6 +726,11 @@ async function action(name,raw){
   case 'arcadereset':gameRun=null;render();return;
   case 'print':window.print();return;
   case 'onboarding':onboarding();return;
+  case 'placegrade':place={step:'quiz',grade:Number(raw),i:0,points:0,qs:PLACEMENT_QUESTIONS.map(q=>({...q,options:shuffled(q.options)}))};render();return;
+  case 'placepick':{const q=place.qs[place.i],idx=Number(raw);if(idx>=0&&q.options[idx]===q.answer)place.points++;place.i++;if(place.i>=place.qs.length)place.step='done';render();return;}
+  case 'placeretry':place={step:'grade',grade:place.grade,i:0,points:0,qs:[]};render();return;
+  case 'placeskip':savePlacement({skipped:true,at:Date.now()});location.hash='home';return;
+  case 'placedone':await applyPlacement(levelFor(place.points));notify('Your level is saved.');location.hash='home';return;
   case 'placementlevel':state=await api('settings',{level:round.recommendation});location.hash='settings';return;
   case 'profile':location.hash='settings';return;
   case 'closedialog':dialog.close();return;

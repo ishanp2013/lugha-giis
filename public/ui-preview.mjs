@@ -145,7 +145,7 @@ export function createPreview(demo,role='student'){
    if(path==='settings'){
     const {dailyGoal,grade,...profile}=body;
     Object.assign(current.profile,profile);
-    if(grade&&!current.profile.grade&&!current.profile.gradeLocked)current.profile.grade=grade;
+    if(grade&&(!current.profile.grade||current.guest)&&!current.profile.gradeLocked)current.profile.grade=grade;
     if([10,20,30,50].includes(dailyGoal))current.dailyGoal=dailyGoal;
     return current;
    }

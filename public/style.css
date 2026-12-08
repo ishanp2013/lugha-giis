@@ -1486,3 +1486,7 @@ body[data-tbplayer] #layla{bottom:96px}
 .avatar{font:700 .9rem inherit;color:var(--deep)}
 
 .trace-result{min-height:0;margin:8px 0;border-radius:10px;font-weight:600}.trace-result.good,.trace-result.bad{padding:10px 14px}.trace-result.good{background:#e6f6ec;color:#17613a;border:1px solid #9bd5b0}.trace-result.bad{background:#fdecea;color:#8a2a1f;border:1px solid #efb0a8}
+
+.place-grades{flex-wrap:wrap}.place-card{max-width:640px}.place-prompt{font-size:clamp(2.4rem,7vw,3.6rem);margin:6px 0;text-align:center;line-height:1.5}.place-bar{height:6px;background:var(--line);border-radius:6px;overflow:hidden;margin-bottom:14px}.place-bar i{display:block;height:100%;background:var(--ink)}
+
+.place-card .options{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}.place-opt{padding:14px;font-size:1.05rem}
