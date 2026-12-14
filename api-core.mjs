@@ -9,7 +9,9 @@ import { query, one, run, batch, transact } from './database.mjs';
 import { WORLD_COUNT } from './public/quest-levels.mjs';
 import { tierFor } from './public/grade.mjs';
 import { sceneById, characterById } from './public/call-data.mjs';
-import { teachingIds } from './public/teachings.mjs';
+import { teachingIds as schoolIds } from './public/teachings.mjs';
+import { STANDARD_TEACHINGS } from './public/standard-arabic.mjs';
+const teachingIds = schoolIds.concat(STANDARD_TEACHINGS.map(t => t.id));
 import { socialSchema, streakCalc, friendsSummary, addFriend, removeFriend, nudgeFriend, searchStudents, sendFriendRequest, respondFriendRequest, cancelFriendRequest, pendingRequestCount, FREEZE_COST, MAX_FREEZES, GOALS } from './social.mjs';
 import { studio, studioSchema } from './course-studio.mjs';
 import { adminTools, adminSchema, ADMIN_PATHS, getSettings, publicSettings } from './admin-tools.mjs';
@@ -477,9 +479,15 @@ export async function api(req,res,path){
   if(!turns.length||turns.at(-1).role!=='user')fail(400,'Ask a question first.');
   const title=text(body.title,120),context=text(body.context,6000);
   const profile=await effectiveProfile(user),tier=tierFor(profile);
-  const system='You are Layla, a calm, friendly study helper for a school student ('+(profile.grade||'Grade 5')+') learning Arabic. The student is working through the course "'+title+'". Course material (your main source):\n'+context+'\n\nHelp with doubts about this material and about Arabic in general. Keep answers short (under 120 words), clear and kind. Show Arabic with diacritics, then a transliteration and the English meaning when you give Arabic. '+(Number(tier.index)<=1?'Use very simple English. ':'')+'If the question is not about learning, steer back politely. Never ask for or repeat personal details. Do not use emoji. Write plain text, no markdown headings.';
-  const reply=await orChat([{role:'system',content:system},...turns],{max:500});
-  return {reply:text(reply,1800)};
+  const mode=body.mode==='practice'?'practice':'help',lvl=['Complete Beginner','Beginner','Intermediate','Advanced'].includes(body.level)?body.level:'Beginner',trackName=body.track==='standard'?'everyday (standard) Arabic':'school Arabic';
+  const levelRule={'Complete Beginner':'The learner is a complete beginner: use very simple English, give one new idea at a time, always include transliteration and English, and keep Arabic to short words and phrases.','Beginner':'The learner is a beginner: simple English, short Arabic sentences with English meaning, include transliteration for new words.','Intermediate':'The learner is intermediate: mostly Arabic with short English hints, add transliteration only for hard words.','Advanced':'The learner is advanced: reply mostly in Arabic with brief English only when needed, and explain grammar precisely.'}[lvl];
+  const persona='You are Layla, a warm, curious, encouraging owl who helps a learner ('+(profile.grade||'Grade 5')+') with '+trackName+'. Talk like a friendly person in a chat, not a textbook: short turns (under 70 words), natural wording, react to what they just said, and end most replies with one easy follow-up question or a tiny challenge so the conversation keeps going. Never lecture. '+levelRule+' Show Arabic with diacritics. If the learner makes a mistake, praise what was right and gently show the corrected sentence. '+(Number(tier.index)<=1?'Use very simple English. ':'')+'Do not use emoji or markdown headings. Never ask for or repeat personal details. If asked about something unrelated to learning, answer in one friendly line and steer back to Arabic.';
+  const practiceRule=mode==='practice'?'\n\nMODE: conversation practice. Role-play a friendly Arabic speaker (a classmate named Salma). Speak mainly in simple Arabic (with diacritics) followed by the English meaning in brackets, ask ONE short question at a time about everyday topics (greetings, family, food, school, hobbies), wait for the learner to answer, then correct gently and continue. Keep each turn to 1-2 short Arabic sentences.':'';
+  const source=title?'\n\nThe learner is currently studying "'+title+'". Course material (use it first when relevant):\n'+context:'';
+  const system=persona+source+practiceRule+'\n\nAfter your reply add a final line starting with SUGGEST: followed by three short things the learner could say or ask next, separated by | (each under 8 words, in English or simple Arabic). Do not mention this line.';
+  const raw=await orChat([{role:'system',content:system},...turns],{max:600});
+  const m=String(raw).match(/\n?\s*SUGGEST:\s*(.+)$/im),suggest=m?m[1].split('|').map(x=>text(x,60)).filter(Boolean).slice(0,3):[];
+  return {reply:text(String(raw).replace(/\n?\s*SUGGEST:[\s\S]*$/i,'').trim(),1800),suggest};
  }
  if(path==='/api/image'){
   /* Topic pictures, safe by design: nothing is shown unless an AI reviewer has LOOKED at the exact picture and approved it.
@@ -715,6 +723,17 @@ export async function api(req,res,path){
   if(!teachingIds.includes(lesson))fail(404,'Unknown teaching.');
   const earned=await award(user.id,'teach:'+lesson+':'+today(),'arcade','teach:'+lesson,25+Math.min(30,right*3),Math.min(5,Math.floor(right/3)),Math.round(100*right/total));
   return {earned,state:await state(await one('SELECT * FROM users WHERE id=?',user.id))};
+ }
+ if(path==='/api/reward'){
+  /* Small, capped XP for mini-games, conversation practice, the placement test and badges. Each key pays once. */
+  if(user?.role!=='student'||!user.email)fail(403,'Sign in as a student to save rewards.');
+  await limit('reward:'+user.id,40,60000);
+  const kind=text(body.kind,12),target=text(body.target,60).replace(/[^a-z0-9:_-]/gi,'').slice(0,50);
+  if(!['game','talk','placement','badge'].includes(kind)||!target)fail(400,'Unknown reward.');
+  const stars=Math.min(3,Math.max(0,Number.parseInt(body.stars,10)||0));
+  const rule={game:[4+stars*4,0,'game:'+target+':'+today()],talk:[15,1,'talk:'+target+':'+today()],placement:[30,2,'placement'],badge:[20,2,'badge:'+target]}[kind];
+  const earned=await award(user.id,rule[2],'arcade',kind+':'+target,rule[0],rule[1],null);
+  return {earned,xp:earned?rule[0]:0,state:await state(await one('SELECT * FROM users WHERE id=?',user.id))};
  }
  if(path==='/api/call/complete'){
   if(user?.role!=='student'||!user.email)fail(403,'Sign in as a student to make a call.');

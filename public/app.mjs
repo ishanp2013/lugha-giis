@@ -16,8 +16,10 @@ import { createTeach, mountTeach } from './teach.mjs';
 import { mountStudio } from './studio.mjs';
 import { mountLayla } from './layla.mjs';
 import { mountAdmin } from './admin.mjs';
-import { PLACEMENT_QUESTIONS,levelFor,LEVEL_NOTES,savedPlacement,savePlacement,shuffled } from './placement.mjs';
-import { GRADES, DEFAULT_GRADE, tierFor } from './grade.mjs';
+import { mountPlacement } from './placement-ui.mjs';
+import { apply as applyStyle } from './modes.mjs';
+import { initRewards,totalXp,avatarSvg,rewardsPage,mountRewardsPage } from './rewards.mjs';
+import { GRADES, DEFAULT_GRADE, tierFor, gradeNumber } from './grade.mjs';
 import { worlds,games,ranks,cosmetics,alphabetLetters } from './content.mjs';
 const $=selector=>document.querySelector(selector);
 const main=$('#main'), dialog=$('#dialog');
@@ -79,6 +81,9 @@ const RAIL={
  cards:'<rect x="3" y="7" width="14" height="12" rx="2"/><path d="M7 4h12a2 2 0 0 1 2 2v10"/>',
  headphones:'<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>',
  file:'<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',
+ chat:'<path d="M4 5h16v11H9l-5 4z"/><path d="M8 10h8M8 13h5"/>',
+ game:'<rect x="3" y="8" width="18" height="10" rx="5"/><path d="M8 11v4M6 13h4M15.5 12h.01M18 14h.01"/>',
+ trophy:'<path d="M7 4h10v5a5 5 0 0 1-10 0zM7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3M12 14v4M8 20h8"/>',
  more:'<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
  sliders:'<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'
 };
@@ -97,12 +102,12 @@ function chrome(){
  if(state.role==='student'){
   const cid=route==='teach'&&args[0]?args[0]:'', sub=args[1]||'';
   const item=(href,label,ic,on)=>'<a href="#'+href+'" class="nav-link '+(on?'active':'')+'" '+(on?'aria-current="page"':'')+'>'+railIcon(ic)+'<span>'+label+'</span></a>';
-  const tools=[['','Learn','book'],['notes','Notes','doc'],['quiz','Quiz','check'],['flashcards','Flashcards','cards'],['podcast','Podcast','headphones'],['source','Source','file']];
+  const tools=[['','Learn','book'],['notes','Notes','doc'],['quiz','Quiz','check'],['flashcards','Flashcards','cards'],['talk','Talk','chat'],['games','Games','game'],['podcast','Podcast','headphones'],['source','Source','file']];
   const rail=cid?tools.map(([k,label,ic])=>item('teach/'+cid+(k?'/'+k:''),label,ic,k?sub===k:(sub===''||/^\d+$/.test(sub)))).join(''):item('home','Learn','book',route==='home'||route==='teach');
-  const bottom=item('more','More','more',route==='more')+item('settings','Settings','sliders',route==='settings');
+  const bottom=item('rewards','Rewards','trophy',route==='rewards')+item('more','More','more',route==='more')+item('settings','Settings','sliders',route==='settings');
   $('#sidebar').innerHTML='<a href="#home" class="brand" aria-label="LUGHA home"><span class="logo" lang="ar">ل</span><span>LUGHA</span></a><nav aria-label="Learning tools">'+rail+'</nav><nav class="rail-bottom" aria-label="More">'+bottom+'</nav>';
   $('#mobile').innerHTML=cid?tools.map(([k,label,ic])=>item('teach/'+cid+(k?'/'+k:''),label,ic,k?sub===k:(sub===''||/^\d+$/.test(sub)))).join(''):item('home','Learn','book',route==='home'||route==='teach')+item('more','More','more',route==='more')+item('settings','Settings','sliders',route==='settings');
-  $('#topbar').innerHTML='<div class="top-heading"><a href="#home" class="wordmark">lugha</a><span class="crumb-sep">&#8250;</span><a class="crumb-link" href="#home">Home</a>'+(cid?'<span class="crumb-sep">&#8250;</span><span class="crumb" data-crumb></span>':'')+'</div><div class="top-stats"><button type="button" data-action="streak" class="chip streak-chip '+(state.atRisk?'at-risk':'')+'" aria-label="'+state.streak+' day streak. Open streak calendar" title="Day streak"><span class="fire">'+flame(18)+'</span>'+state.streak+'</button><a href="#progress" class="chip xp-chip" aria-label="'+state.xp+' XP" title="XP"><span class="xp">'+icon('bolt')+'</span>'+state.xp+'</a><button class="avatar" data-action="'+(state.guest?'account':'profile')+'" aria-label="Account">'+escape(String(state.profile.name||'S').trim()[0]?.toUpperCase()||'S')+'</button></div>';
+  $('#topbar').innerHTML='<div class="top-heading"><a href="#home" class="wordmark">lugha</a><span class="crumb-sep">&#8250;</span><a class="crumb-link" href="#home">Home</a>'+(cid?'<span class="crumb-sep">&#8250;</span><span class="crumb" data-crumb></span>':'')+'</div><div class="top-stats"><button type="button" data-action="streak" class="chip streak-chip '+(state.atRisk?'at-risk':'')+'" aria-label="'+state.streak+' day streak. Open streak calendar" title="Day streak"><span class="fire">'+flame(18)+'</span>'+state.streak+'</button><a href="#rewards" class="chip xp-chip" aria-label="'+totalXp(state)+' XP" title="XP and rewards"><span class="xp">'+icon('bolt')+'</span>'+totalXp(state)+'</a><button class="avatar rw-topav" data-action="'+(state.guest?'account':'profile')+'" aria-label="Account">'+avatarSvg()+'</button></div>';
   return;
  }
  $('#sidebar').innerHTML='<a href="#home" class="brand"><span class="logo" lang="ar">ل</span><span>LUGHA<small>A GIIS Student Innovation</small></span></a><div class="label nav-label">Explore</div><nav aria-label="Explore">'+links(nav.slice(0,6))+'</nav><div class="label nav-label">Your journey</div><nav aria-label="Your journey">'+links(nav.slice(6).concat(state.role==='parent'?[['parent','Family progress','chart']]:state.role==='teacher'?[['teacher','Classrooms','chart']]:state.role==='admin'?[['admin','Content Studio','pen']]:[]))+'</nav><div class="sidebar-bottom"><a class="mode-link" href="#settings">'+icon('help')+'Accessibility</a></div>';
@@ -273,23 +278,7 @@ function checkTrace(){
  if(best.precision<0.7&&best.coverage>=0.75)return {ok:false,msg:'Close. You covered the letter, but some strokes went off the guide. Undo and trace more slowly.'};
  return {ok:false,msg:'Not yet. Your trace does not match the guide ('+c1+'% covered, '+p1+'% on the line). Clear and try again.'};
 }
-let place={step:'grade',grade:5,i:0,points:0,qs:[]};
-function placementPage(){
- const total=PLACEMENT_QUESTIONS.length;
- if(place.step==='grade')return intro('Welcome to LUGHA','Answer '+total+' quick questions so we can find the right starting point. There is no pass or fail.')+'<div class="panel activity"><h2>Which grade are you in?</h2><div class="row place-grades">'+[1,2,3,4,5,6,7,8,9,10].map(n=>btn('Grade '+n,'placegrade:'+n,'outline')).join('')+'</div><p></p>'+btn('Skip for now','placeskip','subtle small')+'</div>';
- if(place.step==='quiz'){
-  const q=place.qs[place.i];
-  return intro('Level check','Question '+(place.i+1)+' of '+total+'. Pick the best answer, or choose "I am not sure".')+'<div class="panel activity place-card"><div class="place-bar"><i style="width:'+Math.round(place.i/total*100)+'%"></i></div><p>'+escape(q.ask)+'</p><div class="place-prompt" lang="ar" dir="rtl">'+escape(q.prompt)+'</div>'+soundButtons(q.prompt)+'<div class="options">'+q.options.map((o,i)=>btn(escape(o),'placepick:'+i,'outline place-opt')).join('')+'</div><p></p>'+btn('I am not sure','placepick:-1','subtle small')+'</div>';
- }
- const level=levelFor(place.points);
- return intro('Your starting level','Here is where we think you should begin.')+'<div class="panel activity place-card"><h2>'+escape(level)+'</h2><p>'+place.points+' of '+total+' correct · Grade '+place.grade+'</p><p>'+escape(LEVEL_NOTES[level])+'</p><div class="row">'+btn('Start learning','placedone')+btn('Retake the test','placeretry','outline')+'</div></div>';
-}
-async function applyPlacement(level){
- const saved={grade:place.grade,level,at:Date.now()};
- savePlacement(saved);
- try{state=await api('settings',{level,grade:'Grade '+place.grade});}catch{/* grade may already be set; keep going */}
- if(state?.profile){state.profile={...state.profile,level,grade:'Grade '+place.grade};}
-}
+const placementPage=()=>'<div id="placement-root"></div>';
 function writingPage(){
  const list=lessons.flatMap(x=>x.items),item=list[writing.index]||list[0];
  return intro('Writing Lab','Trace a letter, write a word or try dictation. Compare your work with the guide to check it yourself.')+'<div class="panel activity"><div class="row">'+btn('Tracing','writingmode:trace',writing.dictation?'outline':'subtle')+btn('Dictation','writingmode:dictation',writing.dictation?'subtle':'outline')+btn('Previous exercise','writingprev','outline')+btn('Next exercise','writingnext','outline')+'</div><p>Exercise '+(writing.index+1)+' of '+list.length+'</p>'+(writing.dictation?soundButtons(item.ar)+btn('Reveal guide','reveal-writing','subtle small'):'<p>'+ar(item.ar)+' · '+escape(item.en)+'</p>'+soundButtons(item.ar))+canvas(writing.dictation&&!writing.reveal?'':item.ar)+'<div class="row keypad" aria-label="Arabic keyboard">'+alphabetLetters.map(x=>btn(ar(x),'key:'+encodeURIComponent(x),'outline small')).join('')+btn('Space','key:%20','outline small')+'</div>'+btn('Save self-assessment','save-writing:'+item.id)+'</div>';
@@ -502,7 +491,7 @@ function loginPage(){
  if(mode==='login')signInRole=role[0];
  const credentials=demoCredentials[role[0]];
  const logo=schoolLogo();
- return '<section class="identity-layout identity-panel" aria-labelledby="identity-title"><div class="identity-strip" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div class="identity-intro"><div class="identity-mark" aria-hidden="true"><span lang="ar">ل</span></div>'+logo+'<h1 id="identity-title">'+(mode==='forgot'?'Reset your password':mode==='reset'?'Choose a new password':'Welcome back')+'</h1><p>'+(mode==='login'?'Sign in to your LUGHA portal.':'Play. Learn. Connect.')+'</p></div>'+
+ return '<section class="identity-layout identity-panel" aria-labelledby="identity-title"><div class="identity-strip" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div class="identity-intro"><div class="identity-mark" aria-hidden="true"><span lang="ar">ل</span></div>'+logo+'<h1 id="identity-title">'+(mode==='forgot'?'Reset your password':mode==='reset'?'Choose a new password':'Welcome back')+'</h1><p>'+(mode==='login'?'Sign in to keep learning Arabic.':'Play. Learn. Connect.')+'</p></div>'+
  (mode==='login'?(false?'':'<nav class="identity-roles" aria-label="School sign-in roles">'+signInRoles.map(([id,title])=>'<a href="#login/'+id+'" class="identity-role '+(role[0]===id?'selected':'')+'" '+(role[0]===id?'aria-current="page"':'')+'>'+title+' Login</a>').join('')+'</nav>'):'')+
  '<form id="account-form"><input type="hidden" name="role" value="'+role[0]+'"><input type="hidden" name="mode" value="'+mode+'">'+
  (mode!=='reset'?'<label>'+(mode==='forgot'?'School email':'Username')+'<input name="username" type="'+(mode==='forgot'?'email':'text')+'" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required></label>':'')+
@@ -512,7 +501,7 @@ function loginPage(){
  (mode==='login'?'<p><a href="#login/forgot">Forgot password?</a></p>':'<p><a href="#login/'+signInRole+'">Back to sign-in</a></p>')+
  '<div class="identity-divider">or explore at your pace</div>'+link('Continue as Guest <span aria-hidden="true">→</span>','placement','outline identity-guest')+
  (mode==='login'&&credentials&&!demoReturn?'<p class="identity-status"><strong>'+role[1]+' demo</strong><br>Username <code>'+credentials[0]+'</code><br>Password <code>'+credentials[1]+'</code></p>':'')+
- (preview&&!demoReturn?'<p class="identity-status" role="status">School accounts are temporarily unavailable.</p>':'')+'<p class="identity-note">Students, teachers and administrators each sign in with their own account.</p></section>';
+ (preview&&!demoReturn?'<p class="identity-status" role="status">School accounts are temporarily unavailable.</p>':'')+'<p class="identity-note">Learners, teachers and administrators each sign in with their own account. Learning on your own? Continue as a guest and take the level test.</p></section>';
 }
 function onboarding(){
  dialog.innerHTML='<div class="heading"><h2>Set up your adventure</h2>'+btn('Close','closedialog','outline small')+'</div><p>Choose the way you want to learn. You can change these preferences later.</p>'+preferenceForm(true);
@@ -549,7 +538,7 @@ function render(){
  { const open=route==='lesson'?lessons.find(x=>x.id===args[0]):null; document.body.toggleAttribute('data-lesson',Boolean(open&&unlocked(open.world))); }
  apply();chrome();engage.celebrate(state);
  if(route!=='friends'){friendsData=null;friendQuery='';friendResults=undefined;}
- const views={home:state.role==='parent'?parentPage:state.role==='teacher'?teacherPage:state.role==='student'?learnHome:home,friends:()=>engage.friendsPage(state,friendsData,{q:friendQuery,results:friendResults}),learn:learnPage,adventure:adventurePage,call:callPage,teach:teachPage,studio:state.role==='teacher'?studioPage:null,gardens:gardensPage,world:worldPage,lesson:lessonPage,game:gamePage,arcade:arcadePage,about,report,login:loginPage,recover:loginPage,activity:activityPage,tutor:tutorPage,writing:writingPage,placement:placementPage,classroom:classroomPage,videos:videosPage,revision,progress:progressPage,materials,rewards,settings:settingsPage,parent:parentPage,teacher:state.role==='teacher'?teacherPage:null,admin:state.role==='admin'?adminPage:null,more:()=>intro('Explore LUGHA','Find a learning activity or manage your account.')+'<div class="grid two">'+nav.concat(state.role==='parent'?[['parent','Family progress','chart']]:state.role==='teacher'?[['teacher','Classrooms','chart']]:state.role==='admin'?[['admin','Content Studio','pen']]:[]).map(([url,title,symbol])=>link(icon(symbol)+' '+title,url,'outline')).join('')+'</div>'};
+ const views={home:state.role==='parent'?parentPage:state.role==='teacher'?teacherPage:state.role==='student'?learnHome:home,friends:()=>engage.friendsPage(state,friendsData,{q:friendQuery,results:friendResults}),learn:learnPage,adventure:adventurePage,call:callPage,teach:teachPage,studio:state.role==='teacher'?studioPage:null,gardens:gardensPage,world:worldPage,lesson:lessonPage,game:gamePage,arcade:arcadePage,about,report,login:loginPage,recover:loginPage,activity:activityPage,tutor:tutorPage,writing:writingPage,placement:placementPage,rewards:()=>'<div id="rewards-root">'+rewardsPage(state)+'</div>',classroom:classroomPage,videos:videosPage,revision,progress:progressPage,materials,settings:settingsPage,parent:parentPage,teacher:state.role==='teacher'?teacherPage:null,admin:state.role==='admin'?adminPage:null,more:()=>intro('Explore LUGHA','Find a learning activity or manage your account.')+'<div class="grid two">'+nav.concat(state.role==='parent'?[['parent','Family progress','chart']]:state.role==='teacher'?[['teacher','Classrooms','chart']]:state.role==='admin'?[['admin','Content Studio','pen']]:[]).map(([url,title,symbol])=>link(icon(symbol)+' '+title,url,'outline')).join('')+'</div>'};
  disposeArcade();
  const demoBanner=state.demo?'<aside class="panel preview-banner"><strong>Demonstration account</strong><span>'+(demoReturn?'Practice scores and settings last until you refresh.':'Fictional records for testing.')+'</span></aside>':'';
  const previewBanner=preview&&!demoReturn?'<aside class="panel preview-banner" aria-label="Preview mode"><strong>Guest preview</strong><span>Explore lessons and play the Arcade. Scores and settings last until you refresh.</span></aside>':'';
@@ -562,6 +551,8 @@ function render(){
  else if(route==='gardens')disposeArcade=mountGardens(main,{profile:state.profile,speak});
  else if(route==='admin'&&$('#admin-root'))disposeArcade=mountAdmin($('#admin-root'),{api,escape,notify,getState:()=>state,demo:Boolean(preview)});
  else if(route==='studio'&&$('#studio-root'))disposeArcade=mountStudio($('#studio-root'),{api,escape,notify,speak,stopAudio,getState:()=>state,demo:Boolean(preview)});
+ else if(route==='placement'&&$('#placement-root'))disposeArcade=mountPlacement($('#placement-root'),{api,speak,stopAudio,escape,getState:()=>state,onState:next=>{state=next;chrome();},go:r=>{location.hash=r;}});
+ else if(route==='rewards'&&$('#rewards-root'))mountRewardsPage($('#rewards-root'),render);
  else if((route==='teach'||(route==='home'&&state.role==='student'))&&$('#teach-root'))disposeArcade=mountTeach($('#teach-root'),{api,speak,stopAudio,escape,notify,getState:()=>state,onState:next=>{state=next;chrome();engage.celebrate(state);}});
  else if(route==='call'&&$('#call-root'))disposeArcade=mountCall($('#call-root'),{api,speak,stopAudio,escape,notify,onState:next=>{state=next;chrome();engage.celebrate(state);}});
  else if(route==='adventure'&&$('#quest-root'))disposeArcade=mountQuestGame($('#quest-root'),{lessons,speak,stopAudio,escape,api,profile:state.profile,getXp:()=>state.xp,getTier:()=>tierFor(state.profile),onState:next=>{state=next;engage.celebrate(state);}});
@@ -690,9 +681,9 @@ function routeChange(){
  if(video)video.running=false;
  clearTimeout(tracking);stopAudio();recognition?.abort();
  main.classList.remove('tb-in');void main.offsetWidth;main.classList.add('tb-in');
+applyStyle(gradeNumber(state?.profile?.grade));
  [route,...args]=(location.hash.slice(1)||(state.guest?'login/student':dashboards[state.role]||'home')).split('/');
- if(route!=='placement')place={step:'grade',grade:5,i:0,points:0,qs:[]};
- if(['videos','arcade','game','games','arcade-games'].includes(route)){route='home';args=[];history.replaceState(null,'','#home');}
+  if(['videos','arcade','game','games','arcade-games'].includes(route)){route='home';args=[];history.replaceState(null,'','#home');}
  if(route!=='arcade'||gameRun?.routeKey!==args.join('/'))gameRun=null;
  const request=++accountRequest;
  if(state.role==='parent'&&['parent','home'].includes(route))api('parent/children').then(children=>{if(request===accountRequest&&state.role==='parent'&&['parent','home'].includes(route)){parentChildren=children;render();}}).catch(e=>notify(e.message));
@@ -726,11 +717,6 @@ async function action(name,raw){
   case 'arcadereset':gameRun=null;render();return;
   case 'print':window.print();return;
   case 'onboarding':onboarding();return;
-  case 'placegrade':place={step:'quiz',grade:Number(raw),i:0,points:0,qs:PLACEMENT_QUESTIONS.map(q=>({...q,options:shuffled(q.options)}))};render();return;
-  case 'placepick':{const q=place.qs[place.i],idx=Number(raw);if(idx>=0&&q.options[idx]===q.answer)place.points++;place.i++;if(place.i>=place.qs.length)place.step='done';render();return;}
-  case 'placeretry':place={step:'grade',grade:place.grade,i:0,points:0,qs:[]};render();return;
-  case 'placeskip':savePlacement({skipped:true,at:Date.now()});location.hash='home';return;
-  case 'placedone':await applyPlacement(levelFor(place.points));notify('Your level is saved.');location.hash='home';return;
   case 'placementlevel':state=await api('settings',{level:round.recommendation});location.hash='settings';return;
   case 'profile':location.hash='settings';return;
   case 'closedialog':dialog.close();return;
@@ -960,6 +946,7 @@ async function init(){
   if(!preview)[lessons,branding]=await Promise.all([api('content'),api('branding')]);
   if(!state)state=await api('guest',{});
   void refreshRecordings();
+  initRewards({api,getState:()=>state,onState:next=>{state=next;chrome();}});
   resetSmartArabic=mountLayla({escape,speak,stopAudio,canUse:()=>state.role==='student'&&!['login','recover'].includes(route)});
   routeChange();
  }catch(e){main.innerHTML='<section class="panel"><img class="giis-logo" src="/giis-logo.png" alt="Global Indian International School"><h1>'+ (e.status===503?'LUGHA is temporarily unavailable':'LUGHA could not start') +'</h1><p>'+escape(e.message)+'</p><a class="btn" href="/">Retry</a></section>';}

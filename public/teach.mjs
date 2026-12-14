@@ -5,10 +5,18 @@
    #teach/<id>/notes|quiz|flashcards|podcast|source   the other tools in the rail */
 import { TEACHINGS } from './teachings.mjs';
 import { gradeNumber } from './grade.mjs';
+import { savedPlacement } from './placement.mjs';
+import { getPrefs, setPrefs } from './modes.mjs';
+import { track as rewardTrack, currentLevel, dailyProgress, celebrate } from './rewards.mjs';
+import { roadmapHTML } from './roadmap.mjs';
+import { mountGame, GAMES } from './minigames.mjs';
+import { mountTalk } from './talk.mjs';
+import { STANDARD_TEACHINGS } from './standard-arabic.mjs';
 import { PERSONA } from './cast.mjs';
 
 const KEY = 'lugha-teach-progress';
-const TOOLS = ['notes', 'quiz', 'flashcards', 'podcast', 'source'];
+const TOOLS = ['notes', 'quiz', 'flashcards', 'talk', 'games', 'podcast', 'source'];
+const gradeTag = t => t.track === 'standard' ? 'Everyday · ' + t.level : 'Grade ' + t.grade;
 const shuffle = list => { const a = list.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const isAr = s => /[؀-ۿ]/.test(s);
 const store = {
@@ -78,7 +86,7 @@ async function loadPublished() {
  } catch { published = []; }
  return published;
 }
-const everything = () => TEACHINGS.concat(published || []);
+const everything = () => TEACHINGS.concat(STANDARD_TEACHINGS, published || []);
 const find = id => everything().find(t => t.id === id);
 
 /* ---------- turning a course into topics and quiz material ---------- */
@@ -98,7 +106,22 @@ function pairQuestions(t) {
    : { k: 'q', ar: left, en: 'What does this mean?', options, answer: options.indexOf(right), why: `${left} = ${right}` };
  });
 }
+/* ----- adapting to the student's Arabic level (from the level test) ----- */
+const POLICY = {
+ 'Complete Beginner': { help: 'always', checks: 'every', slow: true, quiz: 4, note: 'Every word has its English meaning and a check, and audio plays slowly.' },
+ 'Beginner': { help: 'always', checks: 'normal', slow: false, quiz: 5, note: 'English meanings are always shown, with regular checks along the way.' },
+ 'Intermediate': { help: 'lines', checks: 'light', slow: false, quiz: 6, note: 'English for reading passages is hidden until you tap it, with fewer easy checks.' },
+ 'Advanced': { help: 'tap', checks: 'none', slow: false, quiz: 8, note: 'Arabic first: English is hidden until you tap it, with harder checks and a longer final quiz.' }
+};
+let stateRef = () => ({});
+export const levelOf = st => {
+ const saved = savedPlacement(), own = (st && st.profile && st.profile.level) || '';
+ const lv = (saved && saved.level) || (own === 'Complete Beginner' ? 'Beginner' : own);
+ return POLICY[lv] ? lv : 'Beginner';
+};
+const pol = () => POLICY[levelOf(stateRef())];
 function buildCourse(t) {
+ const P = pol();
  const teacherQs = t.questions.map(normQ).map(mixQ), { mean, find: findQ } = wordChecks(t);
  const asQ = q => ({ k: 'q', ...q });
  const sections = [{ title: 'Getting started', sub: 'What you will learn', blocks: [{ k: 'objectives' }, { k: 'starter' }, { k: 'identity' }] }];
@@ -106,8 +129,10 @@ function buildCourse(t) {
   const group = t.words.slice(i, i + 4), blocks = [];
   group.forEach((w, j) => {
    blocks.push({ k: 'word', w });
-   if (j % 2 === 1 && j < group.length - 1) blocks.push(mean(group[j]));
-   if (j === group.length - 1) blocks.push(group.length > 1 && j % 2 === 0 ? mean(w) : findQ(group[Math.max(0, j - 1)]));
+   const last = j === group.length - 1;
+   if (P.checks === 'every' && !last) blocks.push(mean(w));
+   else if (P.checks === 'normal' && j % 2 === 1 && !last) blocks.push(mean(group[j]));
+   if (last) blocks.push(P.checks === 'none' || P.checks === 'light' ? findQ(group[Math.max(0, j - 1)]) : group.length > 1 && j % 2 === 0 ? mean(w) : findQ(group[Math.max(0, j - 1)]));
   });
   sections.push({ title: i === 0 && t.words.length <= 4 ? 'Key words' : `Key words ${i / 4 + 1}`, sub: group.map(w => w.en.split(/[ (/]/)[0]).slice(0, 3).join(', '), blocks });
  }
@@ -122,13 +147,13 @@ function buildCourse(t) {
  if (review.length >= 3) sections.push({ title: 'Checkpoint', star: true, sub: 'A quick review', blocks: review.slice(0, 3) });
  for (let i = 0; i < teacherQs.length; i += 4) sections.push({ title: i === 0 && teacherQs.length <= 4 ? 'Practice' : `Practice ${i / 4 + 1}`, sub: 'Questions about the lesson', blocks: teacherQs.slice(i, i + 4).map(asQ) });
  sections.push({ title: 'Think and discuss', sub: 'Talk or write about it', blocks: [{ k: 'discuss' }, { k: 'exit' }] });
- sections.push({ title: 'Final quiz', star: true, sub: 'Show what you learned', blocks: pairQuestions(t).slice(0, 5) });
+ sections.push({ title: 'Final quiz', star: true, sub: 'Show what you learned', blocks: pairQuestions(t).slice(0, P.quiz) });
  return sections.filter(s => s.blocks.length);
 }
 function courseContext(t) {
  const lines = [`Course: ${t.title} (${t.titleAr}). Grade ${t.grade}. ${t.unit || ''}`, 'Objectives: ' + t.objectives.map(o => o.en).join('; '),
   'Key words: ' + t.words.map(w => `${w.ar} = ${w.en}`).join('; '), `Reading (${t.reading.title.en}): ` + t.reading.lines.map(l => `${l.ar} (${l.en})`).join(' '),
-  'Questions studied: ' + t.questions.slice(0, 6).map(q => `${q.q.en} -> ${q.options[q.answer]}`).join(' | ')];
+  'Student Arabic level: ' + levelOf(stateRef()) + '. Match explanations to this level.', 'Questions studied: ' + t.questions.slice(0, 6).map(q => `${q.q.en} -> ${q.options[q.answer]}`).join(' | ')];
  return lines.join('\n').slice(0, 5800);
 }
 
@@ -138,9 +163,10 @@ export function createTeach({ escape }) {
 
 export function mountTeach(root, ctx) {
  const { api, speak, stopAudio, escape, onState = () => {}, getState = () => ({}) } = ctx;
+ stateRef = getState;
  const persona = PERSONA.owl, abort = new AbortController(), signal = abort.signal;
  let alive = true, cleanup = () => {};
- const hear = (text, slow = false, done) => { if (!text) return; try { stopAudio(); } catch { /* idle */ } speak(text, 'ar', true, slow, done, persona.pitch, persona.voice); };
+ const hear = (text, slow = false, done) => { if (!text) return; slow = slow || pol().slow; try { stopAudio(); } catch { /* idle */ } speak(text, 'ar', true, slow, done, persona.pitch, persona.voice); };
  const progressOf = id => store.read()[id] || { done: [], sections: {} };
  const saveProgress = (id, fn) => { const all = store.read(); const cur = all[id] || { done: [], sections: {} }; fn(cur); all[id] = cur; store.write(all); return cur; };
  const serverDone = () => new Set((getState().activity || []).map(a => String(a.target || '')).filter(x => x.startsWith('teach:')).map(x => x.slice(6)));
@@ -149,7 +175,8 @@ export function mountTeach(root, ctx) {
  const setCrumb = title => { const el = document.querySelector('[data-crumb]'); if (el) el.textContent = title || ''; };
  const setLayla = t => window.dispatchEvent(new CustomEvent('layla-context', { detail: t ? { title: t.title, context: courseContext(t) } : { title: '', context: '' } }));
  const pctOf = (t, n) => { const p = progressOf(t.id); return serverDone().has(t.id) ? 100 : Math.min(100, Math.round(100 * new Set(p.done).size / Math.max(1, n))); };
- const line = (ar, en, extra = '') => `<div class="tb-line ${extra}"><button type="button" class="tb-hear" data-act="hear" data-text="${escape(ar)}" aria-label="Hear this">${I.speaker}</button><div><p class="tb-ar" lang="ar" dir="rtl">${escape(ar)}</p>${en ? `<p class="tb-en">${escape(en)}</p>` : ''}</div></div>`;
+ const veil = (en, reading) => { const h = pol().help; return en && (h === 'tap' || (h === 'lines' && reading)) ? `<details class="tb-reveal"><summary>Show English</summary><p class="tb-en">${escape(en)}</p></details>` : en ? `<p class="tb-en">${escape(en)}</p>` : ''; };
+ const line = (ar, en, extra = '', reading = false) => `<div class="tb-line ${extra}"><button type="button" class="tb-hear" data-act="hear" data-text="${escape(ar)}" aria-label="Hear this">${I.speaker}</button><div><p class="tb-ar" lang="ar" dir="rtl">${escape(ar)}</p>${veil(en, reading)}</div></div>`;
  const optionsHtml = (b, picked, idx, act = 'pick') => {
   const locked = picked !== undefined && picked !== null, short = b.options.every(o => o.length < 16) && b.options.length <= 3;
   return `<div class="tb-opts ${short ? 'row' : ''}">${b.options.map((o, k) => `<button type="button" class="tb-opt ${locked ? (k === b.answer ? 'right' : k === picked ? 'wrong' : 'dim') : ''}" data-act="${act}" data-i="${idx}" data-k="${k}" ${locked ? 'disabled' : ''}><kbd>${k + 1}</kbd><span ${isAr(o) ? 'lang="ar" dir="rtl" class="tb-ar"' : ''}>${escape(o)}</span></button>`).join('')}</div>`;
@@ -161,23 +188,46 @@ export function mountTeach(root, ctx) {
  function homePage() {
   setLayla(null); setCrumb('');
   const state = getState(), grade = gradeNumber(state.profile?.grade), done = serverDone();
-  let filter = 'all', search = '';
-  const mine = () => state.role === 'student' ? everything().filter(t => t.grade === grade) : everything();
+  let filter = 'all', search = '', view = '';
+  const student = state.role === 'student';
+  const trackNow = () => (student ? getPrefs().track : 'school');
+  const mine = () => !student ? everything() : trackNow() === 'standard' ? STANDARD_TEACHINGS.slice().sort((a, b) => a.order - b.order) : everything().filter(t => t.track !== 'standard' && t.grade === grade);
+  const finished = t => done.has(t.id) || pctOf(t, buildCourse(t).length) >= 100;
   const draw = () => {
-   const list = mine().filter(t => (filter === 'all' || (filter === 'Textbook' ? t.source === 'Textbook' : filter === 'Teacher PPT' ? t.source === 'Teacher PPT' : t.source === 'Teacher course')) && (!search || (t.title + ' ' + t.titleAr + ' ' + (t.unit || '')).toLowerCase().includes(search)))
-    .sort((a, b) => (a.grade === grade ? -1 : 0) - (b.grade === grade ? -1 : 0) || Math.abs(a.grade - grade) - Math.abs(b.grade - grade) || a.grade - b.grade);
-   const withProgress = mine().map(t => ({ t, n: buildCourse(t).length })).map(x => ({ ...x, pct: pctOf(x.t, x.n) })).filter(x => x.pct > 0 && x.pct < 100 && !done.has(x.t.id));
+   const lvName = levelOf(state), beginner = lvName === 'Complete Beginner' || lvName === 'Beginner', playful = document.body.dataset.style !== 'focus';
+   const mode = view || (playful && beginner && student ? 'path' : 'grid');
+   const std = trackNow() === 'standard';
+   const base = mine();
+   const list = base.filter(t => (filter === 'all' || (std ? t.level === filter : filter === 'Textbook' ? t.source === 'Textbook' : filter === 'Teacher PPT' ? t.source === 'Teacher PPT' : t.source === 'Teacher course')) && (!search || (t.title + ' ' + t.titleAr + ' ' + (t.unit || '')).toLowerCase().includes(search)));
+   const withProgress = base.map(t => ({ t, n: buildCourse(t).length })).map(x => ({ ...x, pct: pctOf(x.t, x.n) })).filter(x => x.pct > 0 && x.pct < 100 && !done.has(x.t.id));
    const recent = withProgress.sort((a, b) => (progressOf(b.t.id).opened || 0) - (progressOf(a.t.id).opened || 0))[0];
    const chip = (id, label) => `<button type="button" class="tb-chip" data-act="filter" data-f="${id}" aria-pressed="${filter === id}">${label}</button>`;
-   const card = (t, i) => { const n = buildCourse(t).length, pct = done.has(t.id) ? 100 : pctOf(t, n); return `<a class="tb-card" href="#teach/${t.id}" style="--i:${i}">${tile(t)}<div class="tb-cbody"><div class="tb-tags"><span>Grade ${t.grade}</span><span>${t.source === 'Textbook' ? 'Textbook' : t.source === 'Teacher course' ? 'Teacher course' : 'Teacher slides'}</span>${t.review ? '<span class="tb-draft">Draft</span>' : ''}</div><h3>${escape(t.title)}</h3><p class="tb-ar" lang="ar" dir="rtl">${escape(t.titleAr)}</p><small>${n} topics · ${t.minutes} min</small><div class="tb-mini"><i style="width:${pct}%"></i></div></div></a>`; };
-   root.innerHTML = `<div class="tb-page"><header class="tb-lhead"><h1>Learn</h1><p>Pick a course. Each one is split into short topics with a quick check after every idea.</p></header>
+   const card = (t, i) => { const n = buildCourse(t).length, pct = done.has(t.id) ? 100 : pctOf(t, n); return `<a class="tb-card" href="#teach/${t.id}" style="--i:${i}">${tile(t)}<div class="tb-cbody"><div class="tb-tags"><span>${gradeTag(t)}</span><span>${t.track === 'standard' ? 'Everyday Arabic' : t.source === 'Textbook' ? 'Textbook' : t.source === 'Teacher course' ? 'Teacher course' : 'Teacher slides'}</span>${t.review && t.track !== 'standard' ? '<span class="tb-draft">Draft</span>' : ''}</div><h3>${escape(t.title)}</h3><p class="tb-ar" lang="ar" dir="rtl">${escape(t.titleAr)}</p><small>${n} topics · ${t.minutes} min</small><div class="tb-mini"><i style="width:${pct}%"></i></div></div></a>`; };
+   const info = currentLevel(state), dp = dailyProgress();
+   const seg = (act, cur, opts) => `<span class="lv-seg" role="group">${opts.map(([id, label]) => `<button type="button" data-act="${act}" data-v="${id}" aria-pressed="${cur === id}">${label}</button>`).join('')}</span>`;
+   const goals = [['Finish a topic', dp.topics, 1, 'var(--c-violet)'], ['Play a mini-game', dp.games, 1, 'var(--c-coral)'], ['Have a conversation', dp.talks, 1, 'var(--c-teal)']];
+   const bar = student ? `<div class="lv-bar"><div>${seg('track', trackNow(), [['school', 'School Arabic'], ['standard', 'Standard Arabic']])} ${seg('style', getPrefs().style === 'auto' ? (playful ? 'explorer' : 'focus') : getPrefs().style, [['explorer', 'Playful'], ['focus', 'Focused']])}</div>
+     <div class="lv-meta"><span class="lv-xp"><b>Lv ${info.level}</b><span class="bar"><i style="width:${info.pct}%"></i></span><small>${info.into}/${info.span} XP</small></span><span>Arabic level: <b>${escape(lvName)}</b></span><a href="#rewards">Rewards</a><a href="#placement">Retake level test</a></div></div>
+     <p class="tb-levelnote">${escape(POLICY[lvName].note)}</p>
+     <div class="dg">${goals.map(([label, n, goal, c]) => `<div class="dg-item ${n >= goal ? 'done' : ''}"><span class="dg-ring" style="--p:${Math.min(100, Math.round(100 * n / goal))};--c:${c}"></span><div><b>${label}</b><small>${n >= goal ? 'Done today' : n + ' of ' + goal}</small></div></div>`).join('')}</div>` : '';
+   const items = base.map(t => ({ id: t.id, title: t.title, titleAr: t.titleAr, pct: pctOf(t, buildCourse(t).length), done: finished(t) }));
+   const chips = std ? `${chip('all', 'All')}${chip('Complete Beginner', 'Complete beginner')}${chip('Beginner', 'Beginner')}${chip('Intermediate', 'Intermediate')}` : `${chip('all', 'All')}${chip('Textbook', 'Textbook')}${chip('Teacher PPT', 'Teacher slides')}${(published || []).length ? chip('Teacher course', 'From your teacher') : ''}`;
+   root.innerHTML = `<div class="tb-page"><header class="tb-lhead"><h1>${std ? 'Everyday Arabic' : 'Learn'}</h1><p>${std ? 'Short conversations and useful words for talking with people. Learn to communicate, not just to study.' : 'Pick a course. Each one is split into short topics with a quick check after every idea.'}</p></header>
+    ${bar}
     ${recent ? `<a class="tb-resume" href="#teach/${recent.t.id}"><div><small>CONTINUE WHERE YOU LEFT OFF</small><strong>${escape(recent.t.title)}</strong><div class="tb-prog"><div class="tb-bar"><i style="width:${recent.pct}%"></i></div><b>${recent.pct}%</b></div></div><span class="tb-go">Continue</span></a>` : ''}
-    <div class="tb-tools"><input class="tb-search" type="search" placeholder="Search courses" aria-label="Search courses" value="${escape(search)}"><div class="tb-chips">${chip('all', 'All')}${chip('Textbook', 'Textbook')}${chip('Teacher PPT', 'Teacher slides')}${(published || []).length ? chip('Teacher course', 'From your teacher') : ''}</div></div>
-    ${list.length ? `<div class="tb-grid">${list.map(card).join('')}</div>` : '<p class="tb-empty">Nothing matches. There may be no courses for your grade yet, so check back soon.</p>'}</div>`;
+    <div class="tb-tools"><input class="tb-search" type="search" placeholder="Search courses" aria-label="Search courses" value="${escape(search)}"><div class="tb-chips">${chips}</div>${student ? seg('view', mode, [['path', 'Path'], ['grid', 'All courses']]) : ''}</div>
+    ${mode === 'path' && !search && filter === 'all' && items.length ? roadmapHTML(items, { heading: std ? 'Your everyday Arabic path' : 'Your learning path', sub: 'Finish a course to unlock the next stop. Every third stop is a milestone.' }) : list.length ? `<div class="tb-grid">${list.map(card).join('')}</div>` : '<p class="tb-empty">Nothing matches. There may be no courses here yet, so check back soon.</p>'}</div>`;
    hydrate(root);
    const input = root.querySelector('.tb-search'); if (document.activeElement?.classList?.contains('tb-search')) { input.focus(); input.setSelectionRange(search.length, search.length); }
+   draw.mode = mode;
   };
-  root.addEventListener('click', event => { const el = event.target.closest('[data-act=filter]'); if (el) { filter = el.dataset.f; draw(); } }, { signal });
+  root.addEventListener('click', event => {
+   const el = event.target.closest('[data-act]'); if (!el) return;
+   if (el.dataset.act === 'filter') { filter = el.dataset.f; draw(); }
+   else if (el.dataset.act === 'track') { setPrefs({ track: el.dataset.v }); filter = 'all'; draw(); }
+   else if (el.dataset.act === 'style') { setPrefs({ style: el.dataset.v }); view = ''; draw(); }
+   else if (el.dataset.act === 'view') { view = el.dataset.v; draw(); }
+  }, { signal });
   root.addEventListener('input', event => { if (event.target.classList.contains('tb-search')) { search = event.target.value.trim().toLowerCase(); const keep = event.target.selectionStart; draw(); const i = root.querySelector('.tb-search'); i.focus(); i.setSelectionRange(keep, keep); } }, { signal });
   draw();
  }
@@ -192,9 +242,10 @@ export function mountTeach(root, ctx) {
   const unlocked = i => i === 0 || done.has(i - 1) || done.has(i);
   root.innerHTML = `<div class="tb-page tb-course">
    <header class="tb-chead">${tile(t, 'big')}<div><h1>${escape(t.title)}</h1><p class="tb-ar big" lang="ar" dir="rtl">${escape(t.titleAr)}</p>
-     <div class="tb-tags"><span>Grade ${t.grade}</span><span>${escape(t.unit || '')}</span><span>${t.minutes} min</span>${t.review ? '<span class="tb-draft">Draft, waiting for a teacher to check</span>' : ''}</div>
+     <div class="tb-tags"><span>${gradeTag(t)}</span><span>${escape(t.unit || '')}</span><span>${t.minutes} min</span>${t.review ? '<span class="tb-draft">Draft, waiting for a teacher to check</span>' : ''}</div>
      <div class="tb-prog"><div class="tb-bar"><i style="width:${pct}%"></i></div><b>${pct}%</b></div></div></header>
    <div class="tb-next"><a class="tb-go" href="#teach/${t.id}/${next < 0 ? 0 : next}">${next < 0 ? 'Review' : done.size ? 'Continue' : 'Start'}</a>${next >= 0 ? `<div><small>UP NEXT</small><strong>${escape(course[next].title)}</strong></div>` : '<div><strong>You finished this course</strong></div>'}</div>
+   <div class="tb-quick"><a href="#teach/${t.id}/talk">Chat in Arabic</a><a href="#teach/${t.id}/games">Play mini-games</a><a href="#teach/${t.id}/quiz">Take the quiz</a></div>
    <div class="tb-contents"><h2>Contents</h2><span>${done.size} of ${course.length} complete</span></div>
    <ol class="tb-list">${course.map((s, i) => {
     const isDone = done.has(i), open = unlocked(i), current = i === next;
@@ -217,8 +268,8 @@ export function mountTeach(root, ctx) {
    if (b.k === 'objectives') return `<h2>${escape(t.title)}</h2><p class="tb-lead">This lesson takes about ${t.minutes} minutes. By the end you will be able to:</p>${t.objectives.map(o => line(o.ar, o.en)).join('')}`;
    if (b.k === 'starter') return `<h3>Warm-up</h3>${line(t.starter.ar, t.starter.en)}`;
    if (b.k === 'identity') return `<h3>Connect to our country</h3>${line(t.identity.ar, t.identity.en)}`;
-   if (b.k === 'word') { const q = wordQuery(b.w.en); return `<div class="tb-word"><div class="tb-pic" ${q ? `data-q="${escape(q)}" data-topic="${escape(t.title)}"` : ''}><span class="tb-mono">${escape(letterOf(b.w.ar))}</span></div><div><p class="tb-ar big" lang="ar" dir="rtl">${escape(b.w.ar)}</p><p class="tb-en">${escape(b.w.en)}</p><button type="button" class="tb-listen" data-act="hear" data-text="${escape(b.w.ar)}">${I.speaker} Listen</button><button type="button" class="tb-listen" data-act="slow" data-text="${escape(b.w.ar)}">${I.speaker} Slowly</button></div></div>`; }
-   if (b.k === 'lines') return `${b.head ? `<div class="tb-title"><h2 lang="ar" dir="rtl">${escape(b.head.ar)}</h2><span>${escape(b.head.en)}</span></div>` : ''}${b.lines.map(l => (b.dialogue && l.who ? `<span class="tb-who" lang="ar">${escape(l.who)}</span>` : '') + line(l.ar, l.en)).join('')}`;
+   if (b.k === 'word') { const q = wordQuery(b.w.en); return `<div class="tb-word"><div class="tb-pic" ${q ? `data-q="${escape(q)}" data-topic="${escape(t.title)}"` : ''}><span class="tb-mono">${escape(letterOf(b.w.ar))}</span></div><div><p class="tb-ar big" lang="ar" dir="rtl">${escape(b.w.ar)}</p>${veil(b.w.en, false)}<button type="button" class="tb-listen" data-act="hear" data-text="${escape(b.w.ar)}">${I.speaker} Listen</button><button type="button" class="tb-listen" data-act="slow" data-text="${escape(b.w.ar)}">${I.speaker} Slowly</button></div></div>`; }
+   if (b.k === 'lines') return `${b.head ? `<div class="tb-title"><h2 lang="ar" dir="rtl">${escape(b.head.ar)}</h2><span>${escape(b.head.en)}</span></div>` : ''}${b.lines.map(l => (b.dialogue && l.who ? `<span class="tb-who" lang="ar">${escape(l.who)}</span>` : '') + line(l.ar, l.en, '', true)).join('')}`;
    if (b.k === 'discuss') return `<h3>Think and discuss</h3><p class="tb-lead">There are no wrong answers. Talk with a partner or write it down.</p>${t.discuss.map(d => line(d.ar, d.en)).join('')}`;
    if (b.k === 'exit') return `<h3>Exit ticket</h3>${line(t.exit.ar, t.exit.en)}`;
    return qHead(b) + optionsHtml(b, picks[i], i) + why(b, picks[i]);
@@ -232,7 +283,7 @@ export function mountTeach(root, ctx) {
     <div class="tb-pbar"><i style="width:${Math.round(100 * (finished ? 1 : (shown - (waiting() ? 1 : 0)) / total))}%"></i></div>
     <div class="tb-flow">${blocks.slice(0, shown).map((b, i) => `<section class="tb-block ${b.k === 'q' ? 'q' : ''} ${i === animate ? 'tb-new' : ''}" data-i="${i}">${view(b, i)}</section>`).join('')}
      ${finished ? `<section class="tb-block tb-new tb-done"><div class="tb-badge">${sec.star ? '&#9733;' : '&#10003;'}</div><h2>${nextIndex < 0 ? 'Course complete' : 'Topic complete'}</h2><p>${asked ? `You got <b>${right}</b> of <b>${asked}</b> right.` : 'Nicely done.'}</p>${reward ? `<p class="tb-reward">${escape(reward)}</p>` : ''}</section>` : ''}</div>
-    <div class="tb-cta">${finished ? `<a class="tb-go ghost" href="#teach/${t.id}">Contents</a>${nextIndex >= 0 ? `<a class="tb-go" href="#teach/${t.id}/${nextIndex}">Next: ${escape(course[nextIndex].title)}</a>` : '<a class="tb-go" href="#home">All courses</a>'}`
+    <div class="tb-cta">${finished ? `<a class="tb-go ghost" href="#teach/${t.id}">Contents</a>${document.body.dataset.style !== 'focus' ? `<a class="tb-go ghost" href="#teach/${t.id}/games">Play a quick game</a>` : ''}${nextIndex >= 0 ? `<a class="tb-go" href="#teach/${t.id}/${nextIndex}">Next: ${escape(course[nextIndex].title)}</a>` : '<a class="tb-go" href="#home">All courses</a>'}`
      : waiting() ? '<span class="tb-hint">Choose an answer, or press 1, 2, 3</span>' : `<button type="button" class="tb-go" data-act="next">${shown < total ? 'Continue' : 'Complete topic'}</button>`}</div></div>`;
    hydrate(root);
    const fresh = root.querySelector('.tb-new');
@@ -241,9 +292,12 @@ export function mountTeach(root, ctx) {
   }
   async function complete() {
    finished = true;
+   const firstTime = !progressOf(t.id).done.includes(index);
    const progress = saveProgress(t.id, p => { if (!p.done.includes(index)) p.done.push(index); p.sections[index] = { right, asked }; });
    render();
+   if (firstTime) { void rewardTrack('topic', { words: sec.title.startsWith('Key words') ? sec.blocks.filter(x => x.k === 'word').length : 0 }); if (document.body.dataset.style !== 'focus') celebrate({ kind: 'lesson', mark: '✓', kicker: 'Topic complete', title: sec.title, sub: asked ? `${right} of ${asked} right` : 'Nicely done.', xp: 10 + xp }); }
    if (progress.done.length >= course.length && !progress.rewarded) {
+    void rewardTrack('course', { track: t.track || 'school' });
     const sum = Object.values(progress.sections).reduce((a, s) => ({ r: a.r + s.right, q: a.q + s.asked }), { r: 0, q: 0 });
     try { const res = await api('teaching/complete', { id: t.id, correct: sum.r, total: Math.max(1, sum.q) }); if (!alive) return; if (res.state) onState(res.state); reward = res.earned ? 'XP added to your profile.' : 'You already earned XP for this course today.'; saveProgress(t.id, p => { p.rewarded = true; }); } catch { /* progress is saved on this device */ }
     if (alive) render();
@@ -297,11 +351,12 @@ export function mountTeach(root, ctx) {
 
  /* ----- Quiz ----- */
  function quizPage(t) {
+  let tracked = false;
   let questions = [], i = 0, score = 0, picked = null, missed = [], phase = 'setup';
   const make = n => { const { mean, find: findQ } = wordChecks(t); const all = shuffle([...t.questions.map(normQ).map(mixQ).map(q => ({ k: 'q', ...q })), ...pairQuestions(t), ...shuffle(t.words).slice(0, 6).map((w, k) => (k % 2 ? findQ(w) : mean(w)))]); return n === 'all' ? all : all.slice(0, Number(n)); };
   const draw = () => {
    if (phase === 'setup') return frame(t, 'Quiz', 'Test yourself on everything in this course.', `<div class="tb-setup"><p class="tb-lead">How many questions?</p><div class="tb-chips">${['5', '10', 'all'].map(n => `<button type="button" class="tb-chip" data-act="start" data-n="${n}">${n === 'all' ? 'All questions' : n + ' questions'}</button>`).join('')}</div></div>`);
-   if (phase === 'done') { const pct = Math.round(100 * score / questions.length); return frame(t, 'Quiz', 'Your result', `<div class="tb-result"><div class="tb-badge">${pct >= 80 ? '&#9733;' : '&#10003;'}</div><h2>${score} of ${questions.length} correct</h2><p class="tb-muted">${pct >= 80 ? 'Excellent work.' : pct >= 50 ? 'Good progress. A little more practice will help.' : 'Keep going. Review the topics and try again.'}</p>${missed.length ? `<h3>Review these</h3>${missed.map(m => `<div class="tb-miss"><b>${escape(m.ar ? m.ar + '  ' : '')}${escape(m.en)}</b><p>${escape(m.options[m.answer])}. ${escape(m.why || '')}</p></div>`).join('')}` : ''}<div class="tb-toolbar"><button type="button" class="tb-go" data-act="again">Try again</button></div></div>`); }
+   if (phase === 'done') { const pct = Math.round(100 * score / questions.length); if (!tracked) { tracked = true; void rewardTrack('quiz', { pct }); } return frame(t, 'Quiz', 'Your result', `<div class="tb-result"><div class="tb-badge">${pct >= 80 ? '&#9733;' : '&#10003;'}</div><h2>${score} of ${questions.length} correct</h2><p class="tb-muted">${pct >= 80 ? 'Excellent work.' : pct >= 50 ? 'Good progress. A little more practice will help.' : 'Keep going. Review the topics and try again.'}</p>${missed.length ? `<h3>Review these</h3>${missed.map(m => `<div class="tb-miss"><b>${escape(m.ar ? m.ar + '  ' : '')}${escape(m.en)}</b><p>${escape(m.options[m.answer])}. ${escape(m.why || '')}</p></div>`).join('')}` : ''}<div class="tb-toolbar"><button type="button" class="tb-go" data-act="again">Try again</button></div></div>`); }
    const b = questions[i], locked = picked !== null;
    frame(t, 'Quiz', `Question ${i + 1} of ${questions.length}`, `<div class="tb-qbar"><i style="width:${Math.round(100 * i / questions.length)}%"></i></div><div class="tb-block">${qHead(b)}${optionsHtml(b, locked ? picked : undefined, i, 'qpick')}${why(b, locked ? picked : undefined)}</div>${locked ? `<div class="tb-toolbar"><button type="button" class="tb-go" data-act="qnext">${i + 1 < questions.length ? 'Next question' : 'See result'}</button></div>` : '<p class="tb-hint">Choose an answer, or press 1, 2, 3</p>'}`);
   };
@@ -343,6 +398,33 @@ export function mountTeach(root, ctx) {
  }
 
  /* ----- Podcast: the lesson read aloud ----- */
+
+ function talkPage(t) {
+  frame(t, 'Talk', 'Chat with a partner in Arabic. Pick what you would say, like a real conversation.', '<div id="talk-host"></div>');
+  const host = root.querySelector('#talk-host');
+  let stop = () => {};
+  const start = () => { stop(); stop = mountTalk(host, { course: t, speak, stopAudio, escape, level: levelOf(getState()), onDone: r => { void rewardTrack('talk', { target: t.id, stars: r.stars }); if (document.body.dataset.style !== 'focus') celebrate({ kind: 'lesson', mark: '★'.repeat(r.stars), kicker: 'Conversation complete', title: r.mistakes === 0 ? 'A perfect conversation' : 'Nice talking with you', sub: t.title, xp: 15 }); } }); };
+  host.addEventListener('talk-again', start);
+  host.addEventListener('click', e => { if (e.target.closest('.tk-done')) location.hash = '#teach/' + t.id; }, { signal });
+  cleanup = () => stop();
+  start();
+ }
+ function gamesPage(t) {
+  const lines = (t.reading?.lines || []).filter(l => l.ar && l.ar.trim().split(/\s+/).length >= 2 && l.ar.length < 70);
+  const cards = GAMES.map(g => '<button type="button" class="tb-gcard" data-game="' + g.kind + '"><b>' + escape(g.title) + '</b><small>' + escape(g.blurb) + '</small></button>').join('');
+  frame(t, 'Games', 'Quick games with the words from this course. Each one earns a little XP once a day.', '<div class="tb-games" id="g-list">' + cards + '</div><div class="tb-gstage" id="g-stage"></div>');
+  const stage = root.querySelector('#g-stage'), list = root.querySelector('#g-list');
+  let stop = () => {};
+  const play = kind => {
+   stop(); list.hidden = true;
+   stop = mountGame(stage, { kind, words: t.words.map(w => ({ ar: w.ar, en: w.en })), lines: lines.map(l => ({ ar: l.ar, en: l.en })), speak, stopAudio, onDone: r => {
+    void rewardTrack('game', { target: t.id + '-' + kind, stars: r.stars });
+    if (r.stars >= 2 && document.body.dataset.style !== 'focus') celebrate({ kind: 'lesson', mark: '★'.repeat(r.stars), kicker: 'Game complete', title: GAMES.find(g => g.kind === kind)?.title || 'Nice game', sub: t.title, xp: 4 + 4 * r.stars });
+    stop(); stage.innerHTML = ''; list.hidden = false; } });
+  };
+  root.querySelector('#g-list').addEventListener('click', e => { const b = e.target.closest('[data-game]'); if (b) play(b.dataset.game); }, { signal });
+  cleanup = () => stop();
+ }
  function podcastPage(t) {
   const script = [{ lang: 'en', text: `${t.title}. Grade ${t.grade}.`, label: 'Introduction' }];
   t.words.forEach(w => { script.push({ lang: 'ar', text: w.ar, label: w.en }); script.push({ lang: 'en', text: w.en, label: '' }); });
@@ -385,7 +467,7 @@ export function mountTeach(root, ctx) {
   if (!t) { root.innerHTML = '<div class="tb-page"><h1>Course not found</h1><a class="tb-go" href="#home">Back to courses</a></div>'; return; }
   const course = buildCourse(t);
   if (arg === '') coursePage(t, course);
-  else if (TOOLS.includes(arg)) ({ notes: notesPage, quiz: quizPage, flashcards: cardsPage, podcast: podcastPage, source: sourcePage })[arg](t);
+  else if (TOOLS.includes(arg)) ({ notes: notesPage, quiz: quizPage, flashcards: cardsPage, talk: talkPage, games: gamesPage, podcast: podcastPage, source: sourcePage })[arg](t);
   else {
    const n = Number(arg), done = new Set(progressOf(t.id).done), open = n === 0 || done.has(n - 1) || done.has(n) || serverDone().has(t.id);
    if (Number.isInteger(n) && n >= 0 && n < course.length && open) player(t, course, n); else coursePage(t, course);
