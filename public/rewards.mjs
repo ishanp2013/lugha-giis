@@ -131,10 +131,10 @@ export async function track(event, data = {}) {
  if (event === 'talk') s.talks++;
  if (event === 'placed') s.placed++;
  save('lugha-stats', s);
- const paid = { game: ['game', data.target || 'x', 4 + 4 * (data.stars || 0)], talk: ['talk', data.target || 'x', 15], placed: ['placement', 'placement', 30] }[event];
+ const paid = { game: ['game', data.target || 'x', 4 + 4 * (data.stars || 0)], talk: ['talk', data.target || 'x', 15], placed: ['placement', 'placement', 30], topic: data.target ? ['topic', data.target, 8] : null, quiz: data.target ? ['quiz', data.target, 3 + Math.round((data.pct || 0) / 10)] : null }[event];
  if (paid) {
-  try { const r = await ctx.api('reward', { kind: paid[0], target: paid[1], stars: data.stars || 0 }); xp = r.xp; if (r.state) ctx.onState(r.state); }
-  catch { const key = 'lugha-paid', done = load(key, {}), id = paid[0] + ':' + paid[1] + ':' + (paid[0] === 'placement' ? '' : new Date().toISOString().slice(0, 10)); if (!done[id]) { done[id] = 1; save(key, done); xp = paid[2]; save('lugha-bonus', bonusXp() + xp); } }
+  try { const r = await ctx.api('reward', { kind: paid[0], target: paid[1], stars: data.stars || 0, pct: data.pct || 0 }); xp = r.xp; if (r.state) ctx.onState(r.state); }
+  catch { const key = 'lugha-paid', done = load(key, {}), id = paid[0] + ':' + paid[1] + ':' + (paid[0] === 'placement' || paid[0] === 'topic' ? '' : new Date().toISOString().slice(0, 10)); if (!done[id]) { done[id] = 1; save(key, done); xp = paid[2]; save('lugha-bonus', bonusXp() + xp); } }
  }
  checkBadges();
  const after = currentLevel(ctx.getState()).level;
