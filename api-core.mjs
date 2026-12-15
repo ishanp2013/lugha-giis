@@ -1,6 +1,7 @@
 import {adminOverview,manageSchool} from './school-admin.mjs';
 import {postgresEnabled} from './postgres.mjs';
 import {supabaseAuth,demoAllowed} from './supabase-auth.mjs';
+import {googleClientId,verifyGoogleToken} from './google-auth.mjs';
 import { tutorTopics } from './public/tutor-topics.mjs';
 import { effectiveProfile, linkedChildren, classLearning, schoolSchema, seedSchoolDemo, studentAssignments } from './school.mjs';
 import { cabinets } from './public/arcade-engine.mjs';
@@ -396,6 +397,25 @@ export async function api(req,res,path){
  if(uploading){
   if(!postgresEnabled())fail(503,'Connect Supabase to upload teacher recordings.');
   return uploadPronunciation(user,body,id(),fail);
+ }
+ if(path==='/api/config')return {googleClientId:googleClientId()};
+ if(path==='/api/google'){
+  await limit('auth:'+req.socket.remoteAddress,20,900000);
+  if(!googleClientId())fail(503,'Google sign-in is not set up yet.');
+  let who;
+  try{who=await verifyGoogleToken(body.credential);}catch(error){fail(401,error.message);}
+  let account=await one('SELECT * FROM users WHERE email=?',who.email);
+  if(account){
+   if(account.disabled_at||(account.demo||who.email.endsWith('@lugha.example'))&&!demoAllowed(req.headers.host))fail(403,'This account is unavailable on this deployment.');
+  }else{
+   if(postgresEnabled())fail(403,'Accounts are created by authorised school administrators.');
+   const profile=JSON.stringify({...defaults,...(who.name?{name:who.name}:{})});
+   if(user&&!user.email){await run('UPDATE users SET email=?,profile=? WHERE id=?',who.email,profile,user.id);account=await one('SELECT * FROM users WHERE id=?',user.id);}
+   else{const uid=id();await run('INSERT INTO users VALUES(?,?,?,?,?)',uid,who.email,null,'student',profile);account=await one('SELECT * FROM users WHERE id=?',uid);}
+  }
+  if(user&&user.id!==account.id){const token=/\blugha=([a-f0-9]{48})/.exec(req.headers.cookie)?.[1];if(token)await run('DELETE FROM sessions WHERE token=?',hash(token));}
+  await session(res,account.id,true);
+  return state(account);
  }
  if(path==='/api/guest'){
   if(user)return state(user);

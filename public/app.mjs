@@ -16,6 +16,7 @@ import { createTeach, mountTeach } from './teach.mjs';
 import { mountStudio } from './studio.mjs';
 import { mountLayla } from './layla.mjs';
 import { mountAdmin } from './admin.mjs';
+import { mountGoogleSignIn } from './google-signin.mjs';
 import { mountPlacement } from './placement-ui.mjs';
 import { apply as applyStyle } from './modes.mjs';
 import { initRewards,totalXp,avatarSvg,rewardsPage,mountRewardsPage } from './rewards.mjs';
@@ -499,6 +500,7 @@ function loginPage(){
  (mode==='login'?'<label class="check"><input name="remember" type="checkbox">Remember me on this device</label>':'')+
  '<p id="identity-error" role="alert" hidden></p><button class="btn identity-submit">'+(mode==='forgot'?'Send reset link':mode==='reset'?'Update password':gsgIcon('log-in',18)+' Sign In')+'</button></form>'+
  (mode==='login'?'<p><a href="#login/forgot">Forgot password?</a></p>':'<p><a href="#login/'+signInRole+'">Back to sign-in</a></p>')+
+ (mode==='login'?'<div id="google-signin" class="google-signin" hidden></div>':'')+
  '<div class="identity-divider">or explore at your pace</div>'+link('Continue as Guest <span aria-hidden="true">→</span>','placement','outline identity-guest')+
  (mode==='login'&&credentials&&!demoReturn?'<p class="identity-status"><strong>'+role[1]+' demo</strong><br>Username <code>'+credentials[0]+'</code><br>Password <code>'+credentials[1]+'</code></p>':'')+
  (preview&&!demoReturn?'<p class="identity-status" role="status">School accounts are temporarily unavailable.</p>':'')+'<p class="identity-note">Learners, teachers and administrators each sign in with their own account. Learning on your own? Continue as a guest and take the level test.</p></section>';
@@ -553,6 +555,7 @@ function render(){
  else if(route==='studio'&&$('#studio-root'))disposeArcade=mountStudio($('#studio-root'),{api,escape,notify,speak,stopAudio,getState:()=>state,demo:Boolean(preview)});
  else if(route==='placement'&&$('#placement-root'))disposeArcade=mountPlacement($('#placement-root'),{api,speak,stopAudio,escape,getState:()=>state,onState:next=>{state=next;chrome();},go:r=>{location.hash=r;}});
  else if(route==='rewards'&&$('#rewards-root'))mountRewardsPage($('#rewards-root'),render);
+ else if(route==='login'&&$('#google-signin'))void mountGoogleSignIn($('#google-signin'),{api,onSignedIn:next=>{state=next;void refreshRecordings();resetSmartArabic();parentChildren=[];parentChild='';location.hash=dashboards[state.role]||'home';routeChange();},onError:message=>{const e=$('#identity-error');if(e){e.textContent=message;e.hidden=false;}else notify(message);}});
  else if((route==='teach'||(route==='home'&&state.role==='student'))&&$('#teach-root'))disposeArcade=mountTeach($('#teach-root'),{api,speak,stopAudio,escape,notify,getState:()=>state,onState:next=>{state=next;chrome();engage.celebrate(state);}});
  else if(route==='call'&&$('#call-root'))disposeArcade=mountCall($('#call-root'),{api,speak,stopAudio,escape,notify,onState:next=>{state=next;chrome();engage.celebrate(state);}});
  else if(route==='adventure'&&$('#quest-root'))disposeArcade=mountQuestGame($('#quest-root'),{lessons,speak,stopAudio,escape,api,profile:state.profile,getXp:()=>state.xp,getTier:()=>tierFor(state.profile),onState:next=>{state=next;engage.celebrate(state);}});

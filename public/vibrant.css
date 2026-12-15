@@ -188,3 +188,4 @@ body[data-style="focus"] .rw-bar i{background:#a78bfa}
 body[data-style="focus"] .rm-label b{font-weight:600}
 /* phones and small tablets: use the bottom bar, not the side rail */
 @media (max-width:820px){#sidebar{display:none!important}.layout{margin-left:0!important;padding-bottom:70px}}
+.google-signin{display:flex;justify-content:center;margin:14px 0 4px;min-height:44px}.google-signin[hidden]{display:none}
