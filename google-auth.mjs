@@ -38,3 +38,15 @@ export async function verifyGoogleToken(credential, { clientId = googleClientId(
   if (!/^[^ @]+@[^ @]+\.[^ @]+$/.test(email) || email.length > 254) throw new Error('Invalid Google sign-in.');
   return { email, name: String(claims.name || '').replace(/[<>]/g, '').slice(0, 32), sub: String(claims.sub || '') };
 }
+
+/* Only school accounts may sign in with Google. LUGHA_GOOGLE_DOMAINS="a.org,b.org" (default: the school domain); "*" allows any Google account. */
+export function googleDomains(env = process.env) {
+  const raw = env.LUGHA_GOOGLE_DOMAINS || 'globalschoolsalumni.org';
+  return String(raw).split(/[,\s]+/).map(x => x.trim().toLowerCase().replace(/^@/, '')).filter(Boolean);
+}
+export function googleDomainAllowed(email, env = process.env) {
+  const list = googleDomains(env);
+  if (list.includes('*')) return true;
+  const domain = String(email || '').toLowerCase().split('@').pop();
+  return list.includes(domain);
+}

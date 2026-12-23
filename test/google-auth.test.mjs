@@ -36,3 +36,15 @@ test('rejects wrong audience, issuer, expiry, unverified email and bad signature
 test('refuses everything when no client id is configured', async () => {
  await assert.rejects(verifyGoogleToken(sign(good), { clientId: '', keys: [jwk] }), /not set up/);
 });
+
+import { googleDomainAllowed } from '../google-auth.mjs';
+test('only the school Google domain may sign in, unless the setting changes', () => {
+  assert.equal(googleDomainAllowed('amina@globalschoolsalumni.org', {}), true);
+  assert.equal(googleDomainAllowed('AMINA@GlobalSchoolsAlumni.org', {}), true);
+  assert.equal(googleDomainAllowed('someone@gmail.com', {}), false);
+  assert.equal(googleDomainAllowed('x@evilglobalschoolsalumni.org', {}), false);
+  assert.equal(googleDomainAllowed('x@globalschoolsalumni.org.evil.com', {}), false);
+  assert.equal(googleDomainAllowed('someone@gmail.com', { LUGHA_GOOGLE_DOMAINS: '*' }), true);
+  assert.equal(googleDomainAllowed('a@one.org', { LUGHA_GOOGLE_DOMAINS: 'one.org, two.org' }), true);
+  assert.equal(googleDomainAllowed('a@three.org', { LUGHA_GOOGLE_DOMAINS: 'one.org, two.org' }), false);
+});

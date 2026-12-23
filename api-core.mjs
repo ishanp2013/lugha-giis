@@ -1,7 +1,7 @@
 import {adminOverview,manageSchool} from './school-admin.mjs';
 import {postgresEnabled} from './postgres.mjs';
 import {supabaseAuth,demoAllowed} from './supabase-auth.mjs';
-import {googleClientId,verifyGoogleToken} from './google-auth.mjs';
+import {googleClientId,verifyGoogleToken,googleDomainAllowed,googleDomains} from './google-auth.mjs';
 import { tutorTopics } from './public/tutor-topics.mjs';
 import { effectiveProfile, linkedChildren, classLearning, schoolSchema, seedSchoolDemo, studentAssignments } from './school.mjs';
 import { cabinets } from './public/arcade-engine.mjs';
@@ -413,6 +413,7 @@ export async function api(req,res,path){
   if(!googleClientId())fail(503,'Google sign-in is not set up yet.');
   let who;
   try{who=await verifyGoogleToken(body.credential);}catch(error){fail(401,error.message);}
+  if(!googleDomainAllowed(who.email)&&!teacherEmails().has(who.email))fail(403,'Please sign in with your school Google account (@'+googleDomains()[0]+').');
   let account=await one('SELECT * FROM users WHERE email=?',who.email);
   if(account){
    if(account.disabled_at||(account.demo||who.email.endsWith('@lugha.example'))&&!demoAllowed(req.headers.host))fail(403,'This account is unavailable on this deployment.');
