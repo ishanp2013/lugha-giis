@@ -1,0 +1,5 @@
+pdf.js (pdfjs-dist)
+Version: 5.7.284
+License: Apache-2.0
+Source: https://github.com/mozilla/pdf.js (npm: pdfjs-dist)
+Files: pdf.min.mjs, pdf.worker.min.mjs (unmodified build output)

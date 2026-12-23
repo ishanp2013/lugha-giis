@@ -728,6 +728,7 @@ async function action(name,raw){
    if(demoReturn){
     ({state,preview,lessons}=demoReturn);
     demoReturn=null;
+    try{sessionStorage.removeItem('lugha-demo-role');}catch{/* private mode */}
    }else{
     await api('logout',{});
     state=await api('guest',{});
@@ -872,6 +873,7 @@ document.addEventListener('submit',async event=>{
      if(data.mode==='login'&&credentials&&username?.toLowerCase()===credentials[0]){
       if(data.password!==credentials[1])throw Error('The demo username or password is incorrect.');
       demoReturn??={state,preview,lessons};
+      try{sessionStorage.setItem('lugha-demo-role',data.role);}catch{/* private mode */}
       preview=demoPortals[data.role];
       state=preview.state;
       lessons=preview.lessons;
@@ -948,6 +950,12 @@ async function init(){
   }
   if(!preview)[lessons,branding]=await Promise.all([api('content'),api('branding')]);
   if(!state)state=await api('guest',{});
+ /* A demo portal is only in the browser, so remember it for this tab and a refresh keeps the teacher where they were. */
+ let demoRole='';try{demoRole=sessionStorage.getItem('lugha-demo-role')||'';}catch{/* private mode */}
+ if(demoRole&&demoPortals[demoRole]&&state.role==='student'){
+  demoReturn??={state,preview,lessons};
+  preview=demoPortals[demoRole];state=preview.state;lessons=preview.lessons;
+ }
   void refreshRecordings();
   initRewards({api,getState:()=>state,onState:next=>{state=next;chrome();}});
   resetSmartArabic=mountLayla({escape,speak,stopAudio,canUse:()=>state.role==='student'&&!['login','recover'].includes(route)});

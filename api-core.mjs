@@ -16,8 +16,9 @@ const teachingIds = schoolIds.concat(STANDARD_TEACHINGS.map(t => t.id));
 const BADGE_IDS = ['first-steps','placed','word-collector','word-hoarder','course-1','course-5','perfect','game-on','game-master','chatterbox','conversationalist','streak-3','streak-7','everyday','level-5'];
 const GAME_KINDS = ['match','memory','build','listen','speed'];
 const REWARD_DAILY_CAP = 150;
+const teacherEmails = () => new Set((process.env.LUGHA_TEACHER_EMAILS || '').toLowerCase().split(/[\s,;]+/).filter(Boolean));
 import { socialSchema, streakCalc, friendsSummary, addFriend, removeFriend, nudgeFriend, searchStudents, sendFriendRequest, respondFriendRequest, cancelFriendRequest, pendingRequestCount, FREEZE_COST, MAX_FREEZES, GOALS } from './social.mjs';
-import { studio, studioSchema } from './course-studio.mjs';
+import { studio, studioTry, studioSchema } from './course-studio.mjs';
 import { adminTools, adminSchema, ADMIN_PATHS, getSettings, publicSettings } from './admin-tools.mjs';
 import {getPronunciation,listPronunciations,uploadPronunciation} from './pronunciation-storage.mjs';
 
@@ -88,7 +89,7 @@ function orKeys(){return String(process.env.OPENROUTER_API_KEYS||process.env.OPE
 let orTurn=0;
 function orKey(){const keys=orKeys();return keys.length?keys[orTurn++%keys.length]:'';}
 /* One chat call with automatic key rotation and model fallback. Returns the text of the reply. */
-async function orChat(messages,{max=700,json=false,models,pdf=false}={}){
+async function orChat(messages,{max=700,json=false,models,pdf=false,slow=false}={}){
  const keys=orKeys();
  if(!keys.length)throw Object.assign(new Error('AI is not set up on the server yet.'),{status:503});
  const list=models||[process.env.OPENROUTER_CALL_MODEL||'anthropic/claude-haiku-5.5',process.env.OPENROUTER_MODEL||'google/gemini-2.5-flash-lite'];
@@ -98,7 +99,7 @@ async function orChat(messages,{max=700,json=false,models,pdf=false}={}){
    const key=keys[(orTurn++)%keys.length];
    let r;
    try{
-    r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},signal:AbortSignal.timeout(pdf?90000:30000),body:JSON.stringify({model,max_tokens:max,reasoning:{enabled:false},...(json?{response_format:{type:'json_object'}}:{}),...(pdf?{plugins:[{id:'file-parser',pdf:{engine:'mistral-ocr'}}]}:{}),messages})});
+    r=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},signal:AbortSignal.timeout(pdf||slow?90000:30000),body:JSON.stringify({model,max_tokens:max,reasoning:{enabled:false},...(json?{response_format:{type:'json_object'}}:{}),...(pdf?{plugins:[{id:'file-parser',pdf:{engine:'mistral-ocr'}}]}:{}),messages})});
    }catch{last=599;continue;}
    if(r.ok){const out=(await r.json()).choices?.[0]?.message?.content;if(out)return out;last=502;continue;}
    last=r.status;
@@ -140,7 +141,10 @@ async function vetPicture(q,topic){
  }catch{settled=false;}
  return {settled,result:{data:null}};
 }
+/* AI calls are not rate limited while on prototype keys. Set LUGHA_AI_LIMITS=1 to bring the limits back. */
+const AI_LIMIT_KEYS=/^(ask-guests|ask-guest:|ask:|img:|img-new|tts:|ai-guests|ai-guest:|ai:|call:|studio:|studio-ocr:|studio-revise:)/;
 async function limit(key,max,ms){
+ if(process.env.LUGHA_AI_LIMITS!=='1'&&AI_LIMIT_KEYS.test(key))return;
  const now=Date.now();
  const counted=await one(
   `INSERT INTO rate_limits(key,hits,expires) VALUES(?,1,?)
@@ -386,13 +390,18 @@ export async function api(req,res,path){
  if(req.method!=='POST')fail(405,'Method unavailable.');
  if(req.headers['sec-fetch-site']==='cross-site'||req.headers.origin&&new URL(req.headers.origin).host!==req.headers.host)fail(403,'Cross-site request blocked.');
  if(!req.headers['content-type']?.startsWith('application/json'))fail(415,'JSON required.');
+ if(path.startsWith('/api/studio-try/')){
+  if(process.env.LUGHA_STUDIO_TRY==='0')fail(404,'Page unavailable.');
+  const real=path.replace('/api/studio-try/','/api/studio/');
+  return studioTry(real,await bodyOf(req,real==='/api/studio/ocr'?4300000:200000),{limit,orChat,effectiveProfile,key:'try:'+req.socket.remoteAddress});
+ }
  const uploading=path==='/api/pronunciations';
  if(uploading&&(!user?.email||user.role!=='teacher'))fail(403,'Teacher permissions required.');
  if(uploading)await limit('pronunciation:'+user.id,6,60000);
  const studioPost=path.startsWith('/api/studio/')||path==='/api/courses/published';
  if(studioPost&&!user)fail(401,'Sign in to continue.');
  if(path==='/api/studio/generate'&&user.role!=='teacher')fail(403,'Teacher permissions required.');
- const body=await bodyOf(req,uploading?2050000:path==='/api/studio/generate'?9000000:65536);
+ const body=await bodyOf(req,uploading?2050000:path==='/api/studio/ocr'?4300000:path==='/api/studio/generate'?9000000:path==='/api/studio/revise'?200000:65536);
  if(studioPost)return studio(path,body,user,{limit,orChat,effectiveProfile});
  if(uploading){
   if(!postgresEnabled())fail(503,'Connect Supabase to upload teacher recordings.');
@@ -413,6 +422,7 @@ export async function api(req,res,path){
    if(user&&!user.email){await run('UPDATE users SET email=?,profile=? WHERE id=?',who.email,profile,user.id);account=await one('SELECT * FROM users WHERE id=?',user.id);}
    else{const uid=id();await run('INSERT INTO users VALUES(?,?,?,?,?)',uid,who.email,null,'student',profile);account=await one('SELECT * FROM users WHERE id=?',uid);}
   }
+  if(account.role==='student'&&teacherEmails().has(who.email)){await run('UPDATE users SET role=?,password=NULL WHERE id=?','teacher',account.id);account=await one('SELECT * FROM users WHERE id=?',account.id);}
   if(user&&user.id!==account.id){const token=/\blugha=([a-f0-9]{48})/.exec(req.headers.cookie)?.[1];if(token)await run('DELETE FROM sessions WHERE token=?',hash(token));}
   await session(res,account.id,true);
   return state(account);
@@ -464,6 +474,7 @@ export async function api(req,res,path){
    account=await one('SELECT * FROM users WHERE auth_id=?',identity.data.user.id);
    if(!account||account.disabled_at||(account.demo||email.endsWith('@lugha.example'))&&!demoAllowed(req.headers.host))fail(403,'This account is unavailable on this deployment.');
   }else if(path.endsWith('register')){
+   if(teacherEmails().has(email))fail(403,'This email signs in with Google.');
    account=await one('SELECT * FROM users WHERE email=?',email);
    if(account)fail(409,'This email already has an account.');
    const uid=user&&!user.email?user.id:id();
