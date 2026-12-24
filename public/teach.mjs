@@ -88,7 +88,8 @@ async function loadPublished() {
 }
 /* A teacher's unsaved draft can be opened as a student would see it (set by the studio's Preview button). */
 const previewCourse = () => { try { const c = JSON.parse(localStorage.getItem('lugha-preview-course') || 'null'); return c && Array.isArray(c.words) && Array.isArray(c.questions) && c.id ? [{ source: 'Preview', emoji: '', ...c, id: 'preview-' + c.id }] : []; } catch { return []; } };
-const everything = () => TEACHINGS.concat(STANDARD_TEACHINGS, published || [], previewCourse());
+const practicePublished = () => { try { return JSON.parse(localStorage.getItem('lugha-practice-published') || '[]').filter(c => c && Array.isArray(c.words) && Array.isArray(c.questions) && c.id).map(c => ({ source: 'Practice', emoji: '', ...c, id: 'practice-' + c.id })); } catch { return []; } };
+const everything = () => TEACHINGS.concat(STANDARD_TEACHINGS, published || [], practicePublished(), previewCourse());
 const find = id => everything().find(t => t.id === id);
 
 /* ---------- turning a course into topics and quiz material ---------- */

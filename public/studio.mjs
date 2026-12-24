@@ -34,12 +34,22 @@ export function mountStudio(root, ctx) {
  async function practiceApi(path, body) {
   if (path === 'studio/generate') { const out = await practiceFetch(path, body); practice.unshift(out.draft); return out; }
   if (path === 'studio/ocr' || path === 'studio/revise') return practiceFetch(path, body);
-  if (path === 'studio/drafts') return { courses: practice.map(d => ({ id: d.id, title: d.course.title, titleAr: d.course.titleAr || '', grade: d.course.grade, status: 'draft', updated: new Date().toISOString() })) };
+  if (path === 'studio/drafts') return { courses: practice.map(d => ({ id: d.id, title: d.course.title, titleAr: d.course.titleAr || '', grade: d.course.grade, status: d.status || 'draft', updated: new Date().toISOString() })) };
   if (path === 'studio/draft') { const d = practice.find(x => x.id === body.id); if (!d) throw new Error('Chapter not found.'); return { draft: d }; }
   if (path === 'studio/save') { const d = practice.find(x => x.id === body.id); if (!d) throw new Error('Chapter not found.'); d.course = { ...body.course, grade: Number.isInteger(body.grade) ? body.grade : d.course.grade }; return { draft: d }; }
   if (path === 'studio/delete') { const k = practice.findIndex(x => x.id === body.id); if (k >= 0) practice.splice(k, 1); return { ok: true }; }
   if (path === 'studio/rooms') return { rooms: [] };
-  throw new Error('Practice mode: sign in with a teacher account to publish.');
+  if (path === 'studio/publish') {
+   const d = practice.find(x => x.id === body.id); if (!d) throw new Error('Chapter not found.');
+   d.status = body.publish ? 'published' : 'draft';
+   try {
+    const all = JSON.parse(localStorage.getItem('lugha-practice-published') || '[]').filter(x => x.id !== d.id);
+    if (body.publish) all.push({ ...d.course, id: d.id, review: false });
+    localStorage.setItem('lugha-practice-published', JSON.stringify(all.slice(-20)));
+   } catch { /* storage full or blocked */ }
+   return { draft: d };
+  }
+  throw new Error('Practice mode: this action needs a real administrator account.');
  }
  const api = practice ? practiceApi : ctx.api;
  if (!document.querySelector('link[data-studio-css]')) {
@@ -470,7 +480,7 @@ export function mountStudio(root, ctx) {
 
  function render(scroll) {
   const active = document.activeElement?.dataset?.path;
-  root.innerHTML = `<div class="tb-page st-root">${practice ? '<p class="st-practice" role="note"><b>Practice mode.</b> The AI works, but drafts are kept only until you refresh and publishing is switched off. Sign in with a teacher account to save and publish.</p>' : ''}${screen === 'review' && draft ? reviewView() : screen === 'new' ? newView() : screen === 'results' ? resultsView() : listView()}</div>`;
+  root.innerHTML = `<div class="tb-page st-root">${practice ? '<p class="st-practice" role="note"><b>Practice mode.</b> The AI works, but drafts are kept only until you refresh. Publishing here is a test: the chapter shows up for students only in this browser. Sign in with an administrator account to publish for real.</p>' : ''}${screen === 'review' && draft ? reviewView() : screen === 'new' ? newView() : screen === 'results' ? resultsView() : listView()}</div>`;
   if (typeof scroll === 'number') window.scrollTo?.(0, scroll);
   if (active && !dialog) root.querySelector(`[data-path="${CSS.escape(active)}"]`)?.focus({ preventScroll: true });
  }

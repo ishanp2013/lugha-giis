@@ -1492,3 +1492,114 @@ body[data-tbplayer] #layla{bottom:96px}
 .place-card .options{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}.place-opt{padding:14px;font-size:1.05rem}
 
 .tb-level{display:flex;flex-wrap:wrap;gap:8px 18px;justify-content:space-between;align-items:center;margin:0 0 18px;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--paper);font-size:.95rem}.tb-level a{font-weight:600;white-space:nowrap}.tb-reveal summary{cursor:pointer;color:var(--muted,#6b6b6b);font-size:.9rem;margin-top:4px}.tb-reveal .tb-en{margin-top:4px}
+
+.stat-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 14px}
+.stat-card{background:#f6f3ff;border-radius:12px;padding:12px 14px}.stat-card strong{display:block;font-size:1.5rem}.stat-card span{font-weight:600}.stat-card small{display:block;color:#6b6780;font-size:.82rem}
+tr.class-average td{background:#f6f3ff}tr.needs-attention td:first-child{border-left:4px solid #e0a100}
+
+/* ---- sign-in motion: gliding tabs, sliding panels, small touches ---- */
+.identity-role{position:relative;isolation:isolate}
+.identity-role.selected,.identity-role.selected:hover{background:transparent;box-shadow:none}
+.identity-pill{position:absolute;inset:0;z-index:-1;border-radius:10px;background:#fff;box-shadow:var(--shadow-soft);view-transition-name:identity-pill}
+.identity-label{display:inline-block;transition:transform .25s cubic-bezier(.2,.8,.2,1)}
+.identity-role:hover .identity-label{transform:translateY(-1px)}
+.identity-role:active .identity-label{transform:scale(.95)}
+body[data-identity] .identity-intro{view-transition-name:identity-intro}
+body[data-identity] .identity-roles{view-transition-name:identity-roles}
+body[data-identity] .identity-body{view-transition-name:identity-body}
+body[data-identity-switching] .identity-layout,body[data-identity-switching] .identity-layout *{animation:none}
+body[data-identity-switching] #identity-error:not([hidden]){animation:identity-shake .4s ease}
+body[data-identity]:not([data-identity-switching]) :is(.identity-intro,.identity-roles,.identity-body>*){animation:identity-rise .55s cubic-bezier(.2,.8,.2,1) backwards}
+body[data-identity]:not([data-identity-switching]) .identity-roles{animation-delay:.07s}
+body[data-identity]:not([data-identity-switching]) .identity-body>*{animation-delay:.12s}
+body[data-identity]:not([data-identity-switching]) .identity-body>:nth-child(2){animation-delay:.17s}
+body[data-identity]:not([data-identity-switching]) .identity-body>:nth-child(3){animation-delay:.22s}
+body[data-identity]:not([data-identity-switching]) .identity-body>:nth-child(n+4){animation-delay:.27s}
+body[data-identity] #identity-error:not([hidden]){animation:identity-shake .4s ease}
+.identity-panel input:not([type=checkbox]):not([type=hidden]){transition:border-color .2s ease,box-shadow .25s ease,transform .25s cubic-bezier(.2,.8,.2,1)}
+.identity-panel input:not([type=checkbox]):not([type=hidden]):focus{transform:translateY(-1px);box-shadow:0 0 0 4px rgba(0,84,166,.14)}
+.identity-panel label{transition:color .2s ease}
+.identity-panel label:focus-within{color:var(--brand-700)}
+.identity-panel input[type=checkbox]{transition:transform .2s cubic-bezier(.3,1.6,.5,1)}
+.identity-panel input[type=checkbox]:checked{transform:scale(1.12)}
+.identity-panel a{transition:color .2s ease}
+.identity-panel .identity-submit,.identity-panel .identity-guest{position:relative;overflow:hidden;transition:transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .25s ease,border-color .2s ease,filter .2s ease}
+.identity-panel .identity-submit:hover,.identity-panel .identity-guest:hover{transform:translateY(-2px);box-shadow:0 12px 24px -12px rgba(0,84,166,.6)}
+.identity-panel .identity-submit:active,.identity-panel .identity-guest:active{transform:translateY(0) scale(.985)}
+.identity-guest span[aria-hidden]{display:inline-block;transition:transform .25s cubic-bezier(.2,.8,.2,1)}
+.identity-guest:hover span[aria-hidden]{transform:translateX(5px)}
+.identity-panel form.is-busy .identity-submit{filter:saturate(.8);pointer-events:none}
+.identity-panel form.is-busy .identity-submit::after{content:'';width:15px;height:15px;margin-left:8px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:identity-spin .7s linear infinite}
+#google-signin:not([hidden]){min-height:44px;animation:identity-rise .45s ease backwards}
+@keyframes identity-rise{from{opacity:0;transform:translateY(14px)}}
+@keyframes identity-shake{20%{transform:translateX(-7px)}45%{transform:translateX(6px)}70%{transform:translateX(-3px)}}
+@keyframes identity-spin{to{transform:rotate(1turn)}}
+::view-transition-group(identity-pill),::view-transition-group(identity-body),::view-transition-group(identity-intro),::view-transition-group(identity-roles){animation-duration:.46s;animation-timing-function:cubic-bezier(.25,1,.35,1)}
+::view-transition-group(identity-pill){z-index:1}
+::view-transition-group(identity-tab-student),::view-transition-group(identity-tab-teacher),::view-transition-group(identity-tab-admin){z-index:2}
+::view-transition-old(identity-pill){display:none}
+::view-transition-new(identity-pill){animation:none;height:100%}
+::view-transition-group(identity-body){overflow:clip}
+::view-transition-old(identity-body){animation:identity-out .22s ease both}
+::view-transition-new(identity-body){animation:identity-in .42s .06s cubic-bezier(.25,1,.35,1) both}
+html[data-glide=back]::view-transition-old(identity-body){animation-name:identity-out-back}
+html[data-glide=back]::view-transition-new(identity-body){animation-name:identity-in-back}
+@keyframes identity-out{to{opacity:0;transform:translateX(-36px)}}
+@keyframes identity-in{from{opacity:0;transform:translateX(36px)}}
+@keyframes identity-out-back{to{opacity:0;transform:translateX(36px)}}
+@keyframes identity-in-back{from{opacity:0;transform:translateX(-36px)}}
+@media(prefers-reduced-motion:reduce){body[data-identity] .identity-layout *{animation:none!important;transition:none!important}}
+
+/* ---- app-wide motion: page glides, gliding navigation, rising cards, lift, press, ripple ---- */
+.ripple-clip{position:fixed;z-index:10000;overflow:hidden;pointer-events:none}
+.ripple-clip span{position:absolute;border-radius:50%;background:currentColor;opacity:.22;animation:app-ripple .6s ease-out forwards}
+@keyframes app-ripple{from{scale:.05}to{scale:1;opacity:0}}
+::view-transition-old(root){animation:app-leave .16s ease both}
+::view-transition-new(root){animation:app-arrive .34s cubic-bezier(.25,1,.35,1) both}
+@keyframes app-leave{to{opacity:0}}
+@keyframes app-arrive{from{opacity:0}}
+#sidebar .nav-link,#mobile .nav-link{position:relative;isolation:isolate}
+#sidebar .nav-link.active{background:transparent!important;box-shadow:none!important}
+.nav-pill{position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none}
+#sidebar .nav-pill{background:var(--lavender);view-transition-name:nav-pill}
+#mobile .nav-pill{inset:2px 6px;border-radius:12px;background:var(--lavender);view-transition-name:nav-pill}
+::view-transition-group(nav-pill){animation-duration:.42s;animation-timing-function:cubic-bezier(.3,1.25,.4,1);mix-blend-mode:multiply}
+body[data-theme=Dark]::view-transition-group(nav-pill){mix-blend-mode:screen}
+::view-transition-old(nav-pill){display:none}
+::view-transition-new(nav-pill){animation:none;height:100%}
+#main.page-enter>*,#main.page-enter .grid>*,#main.page-enter .stat-row>*,#main.page-enter .tb-row>*{animation:app-rise .5s cubic-bezier(.2,.8,.2,1) backwards}
+#main.page-enter>:nth-child(2),#main.page-enter .grid>:nth-child(2),#main.page-enter .stat-row>:nth-child(2),#main.page-enter .tb-row>:nth-child(2){animation-delay:.06s}
+#main.page-enter>:nth-child(3),#main.page-enter .grid>:nth-child(3),#main.page-enter .stat-row>:nth-child(3),#main.page-enter .tb-row>:nth-child(3){animation-delay:.12s}
+#main.page-enter>:nth-child(4),#main.page-enter .grid>:nth-child(4),#main.page-enter .stat-row>:nth-child(4),#main.page-enter .tb-row>:nth-child(4){animation-delay:.18s}
+#main.page-enter>:nth-child(n+5),#main.page-enter .grid>:nth-child(n+5),#main.page-enter .stat-row>:nth-child(n+5),#main.page-enter .tb-row>:nth-child(n+5){animation-delay:.24s}
+@keyframes app-rise{from{opacity:0;translate:0 18px}}
+body:not([data-motion=true]) :is(button,.btn){transition:transform .2s,translate .2s,scale .16s cubic-bezier(.3,1.5,.5,1),background-color .2s,color .2s,border-color .2s,box-shadow .25s,filter .2s,opacity .2s}
+body:not([data-motion=true]) :is(button,.btn):not(:disabled):active{scale:.96}
+body:not([data-motion=true]) :is(.tb-card,.tb-gcard,.path-card,.story-card,.place-card,.goal-card,.st-row,.stat-card){transition:translate .22s cubic-bezier(.2,.8,.2,1),box-shadow .25s,border-color .2s}
+@media(hover:hover){body:not([data-motion=true]) :is(.tb-card,.tb-gcard,.path-card,.story-card,.place-card,.st-row,.stat-card):hover{translate:0 -3px;box-shadow:0 14px 28px -18px rgba(0,60,120,.45)}}
+body:not([data-motion=true]) dialog[open]{animation:app-dialog .32s cubic-bezier(.2,.9,.3,1.15) backwards}
+body:not([data-motion=true]) dialog[open]::backdrop{animation:app-arrive .3s ease backwards}
+@keyframes app-dialog{from{opacity:0;scale:.94;translate:0 14px}}
+body:not([data-motion=true]) :is(input,select,textarea){transition:border-color .2s,box-shadow .25s}
+body[data-motion=true] .ripple-clip{display:none}
+@media(prefers-reduced-motion:reduce){.ripple-clip{display:none}#main.page-enter *,dialog[open],button,.btn{animation:none!important;transition:none!important}}
+#mobile .nav-link.active{background:transparent!important;box-shadow:none!important}
+
+/* ---- fluid motion everywhere (see motion.mjs) ---- */
+.motion-thumb{position:absolute;left:0;top:0;box-sizing:border-box;z-index:-1;pointer-events:none}
+.motion-gliding{background:transparent!important;box-shadow:none!important;border-color:transparent!important;transition:none!important}
+#sidebar{view-transition-name:app-sidebar}
+#topbar{view-transition-name:app-topbar}
+#mobile{view-transition-name:app-mobile}
+body[data-identity] :is(#sidebar,#topbar,#mobile){view-transition-name:none}
+::view-transition-group(app-sidebar),::view-transition-group(app-topbar),::view-transition-group(app-mobile){animation-duration:.3s}
+body:not([data-identity-switching])::view-transition{pointer-events:none}
+@keyframes app-arrive{from{opacity:0;translate:0 22px}}
+::view-transition-new(root){animation-duration:.46s}
+html[data-glide]::view-transition-new(root){animation:app-fade .3s ease both}
+@keyframes app-fade{from{opacity:0}}
+body:not([data-motion=true]) a{transition:color .2s,background-color .25s,translate .22s,scale .16s,transform .2s,box-shadow .25s,border-color .2s}
+body:not([data-motion=true]) :is(.tb-chip,.nav-link):active,body:not([data-motion=true]) a.btn:active{scale:.96}
+body:not([data-motion=true]) details[open]>:not(summary){animation:app-rise .4s cubic-bezier(.25,1,.35,1) backwards}
+body:not([data-motion=true]) #toast{transition:opacity .35s,translate .45s cubic-bezier(.3,1.3,.4,1),visibility .35s}
+body:not([data-motion=true]) #toast:not(.visible){translate:0 16px}

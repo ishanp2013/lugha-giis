@@ -120,3 +120,30 @@ export async function seedSchoolDemo(defaults,passwordHash){
   }
  });
 }
+
+/* Teacher view: how every student in a classroom is doing, plus the class average. */
+export async function classProgress(room){
+ const day=n=>new Date(Date.now()-n*864e5).toISOString();
+ const roster=await query("SELECT u.id,u.profile,s.grade FROM members m JOIN users u ON u.id=m.uid AND u.role='student' LEFT JOIN school_students s ON s.uid=u.id WHERE m.room=?",room);
+ const stats=new Map((await query(
+  "SELECT m.uid,COALESCE(SUM(a.xp),0) AS xp,COUNT(CASE WHEN a.kind='lesson' THEN 1 END) AS lessons,COUNT(CASE WHEN a.kind IN ('arcade','game') THEN 1 END) AS games,COUNT(CASE WHEN a.kind='video' THEN 1 END) AS videos,AVG(CASE WHEN a.kind IN ('lesson','boss','game') THEN a.score END) AS score,COUNT(DISTINCT CASE WHEN a.at>=? THEN substr(a.at,1,10) END) AS days7,COUNT(DISTINCT CASE WHEN a.at>=? THEN substr(a.at,1,10) END) AS days30,MAX(a.at) AS latest FROM members m LEFT JOIN activity a ON a.uid=m.uid WHERE m.room=? GROUP BY m.uid",
+  day(7),day(30),room)).map(r=>[r.uid,r]));
+ const students=roster.map(({id,profile,grade})=>{
+  const p=JSON.parse(profile||'{}'),r=stats.get(id)||{};
+  return {uid:id,name:p.name||'Learner',grade:grade||p.grade||'',level:p.level||'',xp:Number(r.xp||0),lessons:Number(r.lessons||0),games:Number(r.games||0),videos:Number(r.videos||0),
+   score:r.score==null?null:Math.round(Number(r.score)),days7:Number(r.days7||0),days30:Number(r.days30||0),latest:r.latest||null};
+ }).sort((a,b)=>a.name.localeCompare(b.name));
+ const mean=key=>students.length?Math.round(10*students.reduce((n,s)=>n+s[key],0)/students.length)/10:0;
+ const scored=students.filter(s=>s.score!==null);
+ const weekAgo=day(7);
+ return {students,average:{
+  count:students.length,xp:mean('xp'),lessons:mean('lessons'),games:mean('games'),videos:mean('videos'),days7:mean('days7'),
+  score:scored.length?Math.round(scored.reduce((n,s)=>n+s.score,0)/scored.length):null,
+  active7:students.filter(s=>s.latest&&s.latest>=weekAgo).length,
+  needAttention:students.filter(s=>!s.latest||s.latest<weekAgo).length
+ }};
+}
+export async function studentActivity(room,uid){
+ if(!(await one('SELECT 1 AS ok FROM members WHERE room=? AND uid=?',room,uid)))return [];
+ return query("SELECT kind,target,xp,at,score FROM activity WHERE uid=? AND kind NOT IN ('answer','freeze','shop') ORDER BY at DESC LIMIT 40",uid);
+}

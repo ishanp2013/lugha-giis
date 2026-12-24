@@ -131,6 +131,18 @@ export function createPreview(demo,role='student'){
      const student=demo.student.state, joined=demo.members.has(room.id);
      if(path==='classroom/report')return joined?[{alias:student.profile.name,xp:student.xp,lessons:student.completed.length}]:[];
      if(path==='classroom/learning')return joined?[{name:student.profile.name,lessons:student.completed.length,games:student.arcadeBests.length,latest:student.activity[0]?.at,accommodations:[]}]:[];
+     if(path==='classroom/progress'){
+      const day=n=>new Date(Date.now()-n*864e5).toISOString();
+      const students=[
+       {uid:'demo-s1',name:student.profile.name,grade:'Grade 5',level:'Beginner',xp:student.xp,lessons:student.completed.length,games:student.arcadeBests.length,videos:1,score:82,days7:4,days30:12,latest:day(0)},
+       {uid:'demo-s2',name:'Kareem (fictional)',grade:'Grade 5',level:'Intermediate',xp:640,lessons:9,games:6,videos:3,score:91,days7:6,days30:20,latest:day(1)},
+       {uid:'demo-s3',name:'Layla (fictional)',grade:'Grade 5',level:'Beginner',xp:210,lessons:4,games:2,videos:0,score:68,days7:2,days30:6,latest:day(3)},
+       {uid:'demo-s4',name:'Omar (fictional)',grade:'Grade 5',level:'Complete Beginner',xp:40,lessons:1,games:0,videos:0,score:null,days7:0,days30:1,latest:day(15)}
+      ];
+      const mean=k=>Math.round(10*students.reduce((n,x)=>n+x[k],0)/students.length)/10,scored=students.filter(x=>x.score!==null);
+      return {students,average:{count:students.length,xp:mean('xp'),lessons:mean('lessons'),games:mean('games'),videos:mean('videos'),days7:mean('days7'),score:Math.round(scored.reduce((n,x)=>n+x.score,0)/scored.length),active7:students.filter(x=>x.latest>=day(7)).length,needAttention:students.filter(x=>x.latest<day(7)).length}};
+     }
+     if(path==='classroom/student')return [{kind:'lesson',target:'l0',xp:50,at:new Date().toISOString(),score:90},{kind:'arcade',target:'match',xp:30,at:new Date(Date.now()-864e5).toISOString(),score:66}];
      if(path==='classroom/assignments')return demo.assignments.filter(item=>item.room===room.id).map(item=>({
       ...item,assigned:Number(joined),completed:Number(joined&&student.arcadeBests.some(best=>item.lesson==='arcade/'+best.game))
      }));

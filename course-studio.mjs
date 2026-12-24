@@ -220,14 +220,14 @@ async function fileText(file, orChat) {
 const now = () => new Date().toISOString();
 const newId = () => 'up-' + randomBytes(6).toString('hex');
 async function owned(user, id) {
- const row = typeof id === 'string' && id.startsWith('up-') ? await one('SELECT * FROM studio_courses WHERE id=? AND owner=?', id, user.id) : null;
+ const row = typeof id === 'string' && id.startsWith('up-') ? await one('SELECT * FROM studio_courses WHERE id=?', id) : null;
  if (!row) throw Object.assign(new Error('Course not found.'), { code: 404 });
  return row;
 }
 const view = row => ({ id: row.id, status: row.status, audience: row.audience, course: JSON.parse(row.json) });
 
 export function studioTry(path, body, ctx) {
- return studio(path, body, { id: ctx.key, role: 'teacher', email: 'practice', sandbox: true }, ctx);
+ return studio(path, body, { id: ctx.key, role: 'admin', email: 'practice', sandbox: true }, ctx);
 }
 
 export async function studio(path, body, user, { limit, orChat, effectiveProfile }) {
@@ -235,8 +235,7 @@ export async function studio(path, body, user, { limit, orChat, effectiveProfile
  if (path === '/api/courses/published') {
   const rows = await query("SELECT id,grade,audience,owner,json FROM studio_courses WHERE status='published' ORDER BY updated DESC LIMIT 300");
   let keep;
-  if (user.role === 'teacher') keep = r => r.owner === user.id;
-  else if (user.role === 'admin') keep = () => true;
+  if (user.role === 'teacher' || user.role === 'admin') keep = () => true;
   else if (user.role === 'student') {
    const g = gradeNumber((await effectiveProfile(user)).grade);
    const rooms = new Set((await query('SELECT room FROM members WHERE uid=?', user.id)).map(r => r.room));
@@ -244,12 +243,12 @@ export async function studio(path, body, user, { limit, orChat, effectiveProfile
   } else keep = () => false;
   return { courses: rows.filter(keep).map(r => JSON.parse(r.json)) };
  }
- if (user.role !== 'teacher' || !user.email) fail(403, 'Teacher permissions required.');
+ if (user.role !== 'admin' || !user.email) fail(403, 'Only administrators can use Course Studio.');
  /* Practice mode (the demo teacher): drafting, AI changes and page reading work, but nothing is stored or published. */
  const cap = n => user.sandbox ? Math.max(2, Math.round(n / 10)) : n;
  if (user.sandbox && !['/api/studio/ocr', '/api/studio/revise', '/api/studio/generate'].includes(path)) fail(403, 'Practice mode: sign in with a teacher account to save and publish.');
  if (path === '/api/studio/drafts') {
-  const rows = await query('SELECT id,title,grade,status,updated,json FROM studio_courses WHERE owner=? ORDER BY updated DESC LIMIT 200', user.id);
+  const rows = await query('SELECT id,title,grade,status,updated,json FROM studio_courses ORDER BY updated DESC LIMIT 200');
   return { courses: rows.map(r => ({ id: r.id, title: r.title, titleAr: JSON.parse(r.json).titleAr || '', grade: r.grade, status: r.status, updated: r.updated })) };
  }
  if (path === '/api/studio/rooms') return { rooms: await query('SELECT id,name FROM classrooms WHERE teacher=? ORDER BY name', user.id) };

@@ -3,7 +3,7 @@ import {postgresEnabled} from './postgres.mjs';
 import {supabaseAuth,demoAllowed} from './supabase-auth.mjs';
 import {googleClientId,verifyGoogleToken,googleDomainAllowed,googleDomains} from './google-auth.mjs';
 import { tutorTopics } from './public/tutor-topics.mjs';
-import { effectiveProfile, linkedChildren, classLearning, schoolSchema, seedSchoolDemo, studentAssignments } from './school.mjs';
+import { effectiveProfile, linkedChildren, classLearning, classProgress, studentActivity, schoolSchema, seedSchoolDemo, studentAssignments } from './school.mjs';
 import { cabinets } from './public/arcade-engine.mjs';
 import { arcadeSchema, arcadeService } from './arcade-service.mjs';
 import { query, one, run, batch, transact } from './database.mjs';
@@ -16,7 +16,9 @@ const teachingIds = schoolIds.concat(STANDARD_TEACHINGS.map(t => t.id));
 const BADGE_IDS = ['first-steps','placed','word-collector','word-hoarder','course-1','course-5','perfect','game-on','game-master','chatterbox','conversationalist','streak-3','streak-7','everyday','level-5'];
 const GAME_KINDS = ['match','memory','build','listen','speed'];
 const REWARD_DAILY_CAP = 150;
-const teacherEmails = () => new Set((process.env.LUGHA_TEACHER_EMAILS || '').toLowerCase().split(/[\s,;]+/).filter(Boolean));
+const emailSet = name => new Set((process.env[name] || '').toLowerCase().split(/[\s,;]+/).filter(Boolean));
+const teacherEmails = () => emailSet('LUGHA_TEACHER_EMAILS');
+const adminEmails = () => emailSet('LUGHA_ADMIN_EMAILS');
 import { socialSchema, streakCalc, friendsSummary, addFriend, removeFriend, nudgeFriend, searchStudents, sendFriendRequest, respondFriendRequest, cancelFriendRequest, pendingRequestCount, FREEZE_COST, MAX_FREEZES, GOALS } from './social.mjs';
 import { studio, studioTry, studioSchema } from './course-studio.mjs';
 import { adminTools, adminSchema, ADMIN_PATHS, getSettings, publicSettings } from './admin-tools.mjs';
@@ -400,7 +402,7 @@ export async function api(req,res,path){
  if(uploading)await limit('pronunciation:'+user.id,6,60000);
  const studioPost=path.startsWith('/api/studio/')||path==='/api/courses/published';
  if(studioPost&&!user)fail(401,'Sign in to continue.');
- if(path==='/api/studio/generate'&&user.role!=='teacher')fail(403,'Teacher permissions required.');
+ if(path==='/api/studio/generate'&&user.role!=='admin')fail(403,'Only administrators can use Course Studio.');
  const body=await bodyOf(req,uploading?2050000:path==='/api/studio/ocr'?4300000:path==='/api/studio/generate'?9000000:path==='/api/studio/revise'?200000:65536);
  if(studioPost)return studio(path,body,user,{limit,orChat,effectiveProfile});
  if(uploading){
@@ -413,7 +415,7 @@ export async function api(req,res,path){
   if(!googleClientId())fail(503,'Google sign-in is not set up yet.');
   let who;
   try{who=await verifyGoogleToken(body.credential);}catch(error){fail(401,error.message);}
-  if(!googleDomainAllowed(who.email)&&!teacherEmails().has(who.email))fail(403,'Please sign in with your school Google account (@'+googleDomains()[0]+').');
+  if(!googleDomainAllowed(who.email)&&!teacherEmails().has(who.email)&&!adminEmails().has(who.email))fail(403,'Please sign in with your school Google account (@'+googleDomains()[0]+').');
   let account=await one('SELECT * FROM users WHERE email=?',who.email);
   if(account){
    if(account.disabled_at||(account.demo||who.email.endsWith('@lugha.example'))&&!demoAllowed(req.headers.host))fail(403,'This account is unavailable on this deployment.');
@@ -423,7 +425,8 @@ export async function api(req,res,path){
    if(user&&!user.email){await run('UPDATE users SET email=?,profile=? WHERE id=?',who.email,profile,user.id);account=await one('SELECT * FROM users WHERE id=?',user.id);}
    else{const uid=id();await run('INSERT INTO users VALUES(?,?,?,?,?)',uid,who.email,null,'student',profile);account=await one('SELECT * FROM users WHERE id=?',uid);}
   }
-  if(account.role==='student'&&teacherEmails().has(who.email)){await run('UPDATE users SET role=?,password=NULL WHERE id=?','teacher',account.id);account=await one('SELECT * FROM users WHERE id=?',account.id);}
+  if(account.role!=='admin'&&adminEmails().has(who.email)){await run('UPDATE users SET role=?,password=NULL WHERE id=?','admin',account.id);account=await one('SELECT * FROM users WHERE id=?',account.id);}
+  else if(account.role==='student'&&teacherEmails().has(who.email)){await run('UPDATE users SET role=?,password=NULL WHERE id=?','teacher',account.id);account=await one('SELECT * FROM users WHERE id=?',account.id);}
   if(user&&user.id!==account.id){const token=/\blugha=([a-f0-9]{48})/.exec(req.headers.cookie)?.[1];if(token)await run('DELETE FROM sessions WHERE token=?',hash(token));}
   await session(res,account.id,true);
   return state(account);
@@ -475,7 +478,7 @@ export async function api(req,res,path){
    account=await one('SELECT * FROM users WHERE auth_id=?',identity.data.user.id);
    if(!account||account.disabled_at||(account.demo||email.endsWith('@lugha.example'))&&!demoAllowed(req.headers.host))fail(403,'This account is unavailable on this deployment.');
   }else if(path.endsWith('register')){
-   if(teacherEmails().has(email))fail(403,'This email signs in with Google.');
+   if(teacherEmails().has(email)||adminEmails().has(email))fail(403,'This email signs in with Google.');
    account=await one('SELECT * FROM users WHERE email=?',email);
    if(account)fail(409,'This email already has an account.');
    const uid=user&&!user.email?user.id:id();
@@ -839,6 +842,8 @@ export async function api(req,res,path){
    return {saved:true};
   }
   if(path==='/api/classroom/learning')return classLearning(room.id);
+  if(path==='/api/classroom/progress')return classProgress(room.id);
+  if(path==='/api/classroom/student')return studentActivity(room.id,text(body.uid,64));
   if(path==='/api/classroom/assignments'){
    return query(`
     SELECT a.id,a.title,a.lesson,COUNT(m.uid) AS assigned,COUNT(CASE WHEN EXISTS(

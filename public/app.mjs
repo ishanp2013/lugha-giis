@@ -14,6 +14,7 @@ import { mountQuestGame } from './quest-game.mjs';
 import { mountCall } from './call.mjs';
 import { createTeach, mountTeach } from './teach.mjs';
 import { mountStudio } from './studio.mjs';
+import { startMotion } from './motion.mjs';
 import { mountLayla } from './layla.mjs';
 import { mountAdmin } from './admin.mjs';
 import { mountGoogleSignIn } from './google-signin.mjs';
@@ -91,10 +92,10 @@ const RAIL={
 const railIcon=name=>'<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+RAIL[name]+'</svg>';
 function chrome(){
  const active=id=>id===[route,...args].join('/')||(id==='videos'&&['videos','arcade','game'].includes(route));
- const links=(list)=>list.map(([id,title,symbol])=>'<a href="#'+id+'" class="nav-link '+(active(id)?'active':'')+'" '+(active(id)?'aria-current="page"':'')+'>'+icon(symbol)+escape(title)+(id==='friends'&&state.friendRequests>0?'<span class="nav-badge" aria-label="'+state.friendRequests+' friend requests">'+state.friendRequests+'</span>':'')+'</a>').join('');
+ const links=(list)=>list.map(([id,title,symbol])=>'<a href="#'+id+'" class="nav-link '+(active(id)?'active':'')+'" '+(active(id)?'aria-current="page"':'')+'>'+(active(id)?'<i class="nav-pill" aria-hidden="true"></i>':'')+icon(symbol)+escape(title)+(id==='friends'&&state.friendRequests>0?'<span class="nav-badge" aria-label="'+state.friendRequests+' friend requests">'+state.friendRequests+'</span>':'')+'</a>').join('');
  if(state.role==='parent'||state.role==='teacher'||state.role==='admin'){
   const parent=state.role==='parent', admin=state.role==='admin', label=admin?'Admin Portal':parent?'Parent Portal':'Teacher Portal';
-  const portalLinks=(admin?[['admin','Admin','chart']]:parent?parentNavigation:[['teacher','My Classrooms','map'],['studio','Create a course','pen'],['teacher/courses','My Courses','pen']]).concat([['settings','Settings','settings']]);
+  const portalLinks=(admin?[['admin','Admin','chart'],['studio','Course Studio','pen']]:parent?parentNavigation:[['teacher','My Classrooms','map']]).concat([['settings','Settings','settings']]);
   $('#sidebar').innerHTML='<a href="#'+state.role+'" class="brand"><span class="logo" lang="ar">ل</span><span>LUGHA<small>'+label+'</small></span></a><nav aria-label="'+label+'">'+links(portalLinks)+'</nav>';
   $('#mobile').innerHTML=links(portalLinks);
   $('#topbar').innerHTML='<div class="top-heading">'+schoolLogo('header-logo')+'<span class="crumb">'+label+'</span></div>'+btn('Sign out','logout','outline small');
@@ -102,7 +103,7 @@ function chrome(){
  }
  if(state.role==='student'){
   const cid=route==='teach'&&args[0]?args[0]:'', sub=args[1]||'';
-  const item=(href,label,ic,on)=>'<a href="#'+href+'" class="nav-link '+(on?'active':'')+'" '+(on?'aria-current="page"':'')+'>'+railIcon(ic)+'<span>'+label+'</span></a>';
+  const item=(href,label,ic,on)=>'<a href="#'+href+'" class="nav-link '+(on?'active':'')+'" '+(on?'aria-current="page"':'')+'>'+(on?'<i class="nav-pill" aria-hidden="true"></i>':'')+railIcon(ic)+'<span>'+label+'</span></a>';
   const tools=[['','Learn','book'],['notes','Notes','doc'],['quiz','Quiz','check'],['flashcards','Flashcards','cards'],['talk','Talk','chat'],['games','Games','game'],['podcast','Podcast','headphones'],['source','Source','file']];
   const rail=cid?tools.map(([k,label,ic])=>item('teach/'+cid+(k?'/'+k:''),label,ic,k?sub===k:(sub===''||/^\d+$/.test(sub)))).join(''):item('home','Learn','book',route==='home'||route==='teach');
   const bottom=item('rewards','Rewards','trophy',route==='rewards')+item('more','More','more',route==='more')+item('settings','Settings','sliders',route==='settings');
@@ -429,30 +430,33 @@ function portalHeader(role,title,description){
  return '<section class="portal-heading portal-'+role+'">'+icon(role==='teacher'?'pen':role==='parent'?'chart':'map')+'<div>'+intro(title,description)+'</div></section>';
 }
 function teacherPage(){
- if(args[0]==='courses')return portalHeader('teacher','My Courses','Create and organise your Arabic course drafts.')+'<div class="grid two"><section class="panel"><h2>Create a new course</h2><form id="course-create"><label>Course title<input name="title" maxlength="100" required></label><label>Description<textarea name="description" maxlength="600"></textarea></label><label>Level<select name="level"><option>Beginner</option><option>Intermediate</option><option>Advanced</option></select></label><label>Starter lesson<select name="lesson"><option value="">Choose later</option>'+lessons.map(item=>'<option value="'+escape(item.id)+'">'+escape(item.title)+'</option>').join('')+'</select></label><button class="btn">Save course draft</button></form></section><section class="panel"><h2>Course drafts</h2><div id="teacher-courses" aria-live="polite"><p>Loading courses…</p></div></section></div>';
- return portalHeader('teacher','Teacher Portal','Organise classrooms, assign activities and review participation.')+'<p>'+link('Create a new course','teacher/courses','btn')+'</p><div class="grid two"><section class="panel"><h2>Create a classroom</h2><form id="class-create"><label>Classroom name<input name="name" maxlength="60" required></label><button class="btn">Create classroom</button></form></section><section class="panel"><h2>My Classrooms</h2><div id="class-list"><p>Loading classrooms…</p></div></section></div><div id="class-detail"></div>';
-}
-async function loadCourses(){
- const container=$('#teacher-courses');
- if(!container)return;
- const courses=await api('courses');
- if(container.isConnected)container.innerHTML=courses.length?courses.map(course=>{
-  const lesson=lessons.find(item=>item.id===course.lesson);
-  const upload=lesson&&!preview?'<details><summary>Attach pronunciation recording</summary><form class="pronunciation-upload"><input type="hidden" name="course" value="'+escape(course.id)+'"><label>Arabic phrase<select name="item">'+lesson.items.map(item=>'<option value="'+escape(item.id)+'">'+escape(item.ar)+' · '+escape(item.en)+'</option>').join('')+'</select></label><label>MP3 or WAV, up to 1.5 MB<input name="recording" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" required></label><button class="btn">Upload recording</button></form></details>':'';
-  return '<article class="course-draft"><span class="chip">Draft · '+escape(course.level)+'</span><h3>'+escape(course.title)+'</h3><p>'+escape(course.description)+'</p>'+(lesson?'<p>Starter lesson · '+escape(lesson.title)+'</p>':'')+upload+'</article>';
- }).join(''):'<p>Your course drafts will appear here.</p>';
+ return portalHeader('teacher','Teacher Portal','Organise classrooms, assign activities and review participation.')+'<div class="grid two"><section class="panel"><h2>Create a classroom</h2><form id="class-create"><label>Classroom name<input name="name" maxlength="60" required></label><button class="btn">Create classroom</button></form></section><section class="panel"><h2>My Classrooms</h2><div id="class-list"><p>Loading classrooms…</p></div></section></div><div id="class-detail"></div>';
 }
 async function loadClasses(){
  const rooms=await api('classrooms');
  if(!$('#class-list'))return;
  $('#class-list').innerHTML=rooms.length?rooms.map(x=>'<p>'+escape(x.name)+' '+btn('Open','room:'+x.id,'outline small')+'</p>').join(''):'<p>You have no classrooms yet.</p>';
 }
+const ago=iso=>{if(!iso)return 'No activity yet';const d=Math.floor((Date.now()-new Date(iso))/864e5);return d<=0?'Today':d===1?'Yesterday':d+' days ago';};
+function progressPanel(room,p){
+ const a=p.average,stat=(label,value,note)=>'<div class="stat-card"><strong>'+value+'</strong><span>'+label+'</span>'+(note?'<small>'+note+'</small>':'')+'</div>';
+ if(!p.students.length)return '<section class="panel" style="margin-top:14px"><h3>Student progress</h3><p>No students have joined this classroom yet. Share the join code <strong>'+escape(room)+'</strong>.</p></section>';
+ const rows=p.students.map(s=>'<tr class="'+(!s.latest||ago(s.latest)!=='Today'&&Date.now()-new Date(s.latest)>6048e5?'needs-attention':'')+'"><td>'+escape(s.name)+'</td><td>'+escape(s.grade||'')+'</td><td>'+s.xp+'</td><td>'+s.lessons+'</td><td>'+s.games+'</td><td>'+(s.score===null?'—':s.score+'%')+'</td><td>'+s.days7+'/7</td><td>'+ago(s.latest)+'</td><td>'+btn('Details','student:'+room+':'+s.uid,'outline small')+'</td></tr>').join('');
+ return '<section class="panel" style="margin-top:14px"><h3>Student progress</h3><div class="stat-row">'+stat('Students',a.count)+stat('Average XP',a.xp)+stat('Average lessons done',a.lessons)+stat('Average games played',a.games)+stat('Average score',a.score===null?'—':a.score+'%','on lessons and games')+stat('Active this week',a.active7+' of '+a.count,a.needAttention?a.needAttention+' not active in 7 days':'everyone is active')+'</div><div class="table-wrap"><table><thead><tr><th>Student</th><th>Grade</th><th>XP</th><th>Lessons</th><th>Games</th><th>Avg score</th><th>Active days</th><th>Last active</th><th></th></tr></thead><tbody>'+rows+'<tr class="class-average"><td><strong>Class average</strong></td><td></td><td><strong>'+a.xp+'</strong></td><td><strong>'+a.lessons+'</strong></td><td><strong>'+a.games+'</strong></td><td><strong>'+(a.score===null?'—':a.score+'%')+'</strong></td><td><strong>'+a.days7+'/7</strong></td><td></td><td></td></tr></tbody></table></div><div id="student-detail" aria-live="polite"></div></section>';
+}
+async function showStudent(room,uid){
+ const node=$('#student-detail');if(!node)return;
+ const rows=await api('classroom/student',{room,uid});
+ const label={lesson:'Lesson',boss:'Boss quiz',game:'Game',arcade:'Game / activity',video:'Video',writing:'Writing',revision:'Revision',quiz:'Perfect quiz',quest:'Daily quest',weekly:'Weekly goal'};
+ node.innerHTML='<h4>Recent activity</h4>'+(rows.length?'<div class="table-wrap"><table><thead><tr><th>When</th><th>What</th><th>XP</th><th>Score</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+escape(String(r.at).slice(0,10))+'</td><td>'+escape(label[r.kind]||r.kind)+' · '+escape(String(r.target).slice(0,40))+'</td><td>'+r.xp+'</td><td>'+(r.score==null?'—':r.score+'%')+'</td></tr>').join('')+'</tbody></table></div>':'<p>No activity yet.</p>');
+}
 async function showRoom(room){
- const [report,rooms,classWork,learners]=await Promise.all([api('classroom/report',{room}),api('classrooms'),api('classroom/assignments',{room}),api('classroom/learning',{room})]);
+ const [report,rooms,classWork,learners,progress]=await Promise.all([api('classroom/report',{room}),api('classrooms'),api('classroom/assignments',{room}),api('classroom/learning',{room}),api('classroom/progress',{room})]);
  const visible=rooms.find(x=>x.id===room)?.visible;
  const node=$('#class-detail');
  if(!node)return;
  node.innerHTML='<div class="panel" style="margin-top:14px"><h2>Classroom report</h2><p>Join code <strong>'+escape(room)+'</strong></p><form id="assign-form"><input type="hidden" name="room" value="'+escape(room)+'"><label>Assignment name<input name="title" maxlength="80"></label><label>Lesson, video or arcade mission<select name="lesson">'+lessons.map(x=>'<option value="'+x.id+'">'+escape(x.title)+'</option>').join('') +lessons.map(x=>'<option value="videos/'+x.id+'">Video · '+escape(x.title)+'</option>').join('') +Object.entries(cabinets).map(([key,g])=>'<option value="arcade/'+key+'">'+g.title+'</option>').join('')+'</select></label><button class="btn">Assign activity</button></form><div class="table-wrap"><table><thead><tr><th>Learner alias</th><th>XP</th><th>Lessons</th></tr></thead><tbody>'+report.map(x=>'<tr><td>'+escape(x.alias)+'</td><td>'+x.xp+'</td><td>'+x.lessons+'</td></tr>').join('')+'</tbody></table></div><h3>Assignment completion</h3>'+(classWork.map(x=>'<p>'+escape(x.title)+' · '+x.completed+' / '+x.assigned+' learners</p>').join('')||'<p>No assignments yet.</p>')+btn('Export CSV','export:'+room,'outline small')+' '+btn(visible?'Hide classroom leaderboard':'Enable classroom leaderboard','visibility:'+room+':'+(visible?'no':'yes'),'outline small')+'</div>';
+ node.insertAdjacentHTML('beforeend',progressPanel(room,progress));
  node.insertAdjacentHTML('beforeend','<section class="panel" style="margin-top:14px"><h3>Classroom learning overview</h3><label>Find a learner<input id="learner-filter" type="search"></label><div id="learner-list">'+(learners.map(row=>'<article class="panel" data-learner="'+escape(row.name.toLowerCase())+'"><h3>'+escape(row.name)+'</h3><p>'+escape(row.grade||'')+' · '+row.lessons+' lessons · '+row.games+' games</p><p>'+escape(row.latest?'Last activity '+row.latest.slice(0,10):'No activity yet')+'</p>'+(row.accommodations.length?'<details><summary>Authorised teaching accommodations</summary><p>'+escape(row.accommodations.join(', '))+'</p></details>':'')+'</article>').join('')||'<p>No enrolled learners yet.</p>')+'</div></section>');
  if(!demoReturn)node.insertAdjacentHTML('beforeend','<section class="panel classroom-builder"><h3>Arcade Question Builder</h3><form id="arcade-assign-form"><input type="hidden" name="room" value="'+escape(room)+'"><label>Challenge title<input name="title" maxlength="80" required></label><label>Arcade game<select name="game">'+Object.entries(cabinets).map(([key,game])=>'<option value="'+key+'">'+escape(game.title)+'</option>').join('')+'</select></label><label>Questions<textarea name="questions" required maxlength="8000" aria-describedby="arcade-author-help"></textarea></label><p id="arcade-author-help">Add one question per line, using vertical bars: Prompt | Correct answer | Alternative | Alternative. You can add a third alternative.</p><button class="btn">Assign Arcade challenge</button></form></section>');
  node.querySelector('#learner-filter').addEventListener('input',event=>{
@@ -480,7 +484,7 @@ function renderSchoolAdmin(data){
  '</div><section class="panel"><h3>Recent administrative changes</h3>'+(data.events.map(x=>'<p>'+escape(x.action.replaceAll('-',' '))+' · '+escape(String(x.created_at).slice(0,10))+'</p>').join('')||'<p>No changes recorded yet.</p>')+'</section>';
 }
 function adminPage(){
- return '<div id="admin-root" class="tb-host"></div><details class="panel admin-tools"><summary>School tools: accounts, lessons and grades</summary>'+intro('Content Studio','Manage school accounts, classes and Arabic learning materials.')+'<section id="school-admin-workspace" aria-label="School administration"><p>Loading school accounts…</p></section>'+'<section class="panel"><form id="content-form"><label>Edit a lesson<select name="existing" id="existing"><option value="">New lesson</option>'+lessons.map(x=>'<option value="'+x.id+'">'+escape(x.title)+'</option>').join('')+'</select></label><label>Lesson name<input name="title" required maxlength="120"></label><label>World<select name="world">'+worlds.map((x,i)=>'<option value="'+i+'">'+x[0]+'</option>').join('')+'</select></label><label>Vocabulary (one line per item, using Arabic | English | transliteration)<textarea required name="items"></textarea></label><button class="btn">Save lesson</button></form><div id="accounts"></div></section><section class="panel"><h2>Student grade</h2><p class="meta">A student’s grade sets the difficulty of their lessons and games, and students cannot change it themselves. Grades set by a school record always take priority.</p><form id="grade-form"><label>Student email<input name="email" type="email" required maxlength="254" autocomplete="off"></label><label>Grade<select name="grade">'+opts(GRADES,DEFAULT_GRADE)+'</select></label><button class="btn">Set grade</button></form></section></details>';
+ return '<p>'+link('Open Course Studio','studio','btn')+'</p><div id="admin-root" class="tb-host"></div><details class="panel admin-tools"><summary>School tools: accounts, lessons and grades</summary>'+intro('Content Studio','Manage school accounts, classes and Arabic learning materials.')+'<section id="school-admin-workspace" aria-label="School administration"><p>Loading school accounts…</p></section>'+'<section class="panel"><form id="content-form"><label>Edit a lesson<select name="existing" id="existing"><option value="">New lesson</option>'+lessons.map(x=>'<option value="'+x.id+'">'+escape(x.title)+'</option>').join('')+'</select></label><label>Lesson name<input name="title" required maxlength="120"></label><label>World<select name="world">'+worlds.map((x,i)=>'<option value="'+i+'">'+x[0]+'</option>').join('')+'</select></label><label>Vocabulary (one line per item, using Arabic | English | transliteration)<textarea required name="items"></textarea></label><button class="btn">Save lesson</button></form><div id="accounts"></div></section><section class="panel"><h2>Student grade</h2><p class="meta">A student’s grade sets the difficulty of their lessons and games, and students cannot change it themselves. Grades set by a school record always take priority.</p><form id="grade-form"><label>Student email<input name="email" type="email" required maxlength="254" autocomplete="off"></label><label>Grade<select name="grade">'+opts(GRADES,DEFAULT_GRADE)+'</select></label><button class="btn">Set grade</button></form></section></details>';
 }
 const signInRoles=[['student','Student','home','Learn and practise Arabic'],['teacher','Teacher','video','Teach and assign work'],['admin','Admin','settings','Manage the school']];
 const adminSignIn=['admin','Administrator','settings','Manage the school workspace'];
@@ -494,8 +498,8 @@ function loginPage(){
  const credentials=demoCredentials[role[0]];
  const logo=schoolLogo();
  return '<section class="identity-layout identity-panel" aria-labelledby="identity-title"><div class="identity-strip" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div class="identity-intro"><div class="identity-mark" aria-hidden="true"><span lang="ar">ل</span></div>'+logo+'<h1 id="identity-title">'+(mode==='forgot'?'Reset your password':mode==='reset'?'Choose a new password':'Welcome back')+'</h1><p>'+(mode==='login'?'Sign in to keep learning Arabic.':'Play. Learn. Connect.')+'</p></div>'+
- (mode==='login'?(false?'':'<nav class="identity-roles" aria-label="School sign-in roles">'+signInRoles.map(([id,title])=>'<a href="#login/'+id+'" class="identity-role '+(role[0]===id?'selected':'')+'" '+(role[0]===id?'aria-current="page"':'')+'>'+title+' Login</a>').join('')+'</nav>'):'')+
- '<form id="account-form"><input type="hidden" name="role" value="'+role[0]+'"><input type="hidden" name="mode" value="'+mode+'">'+
+ (mode==='login'?(false?'':'<nav class="identity-roles" aria-label="School sign-in roles">'+signInRoles.map(([id,title])=>'<a href="#login/'+id+'" class="identity-role '+(role[0]===id?'selected':'')+'" '+(role[0]===id?'aria-current="page"':'')+'>'+(role[0]===id?'<span class="identity-pill" aria-hidden="true"></span>':'')+'<span class="identity-label" style="view-transition-name:identity-tab-'+id+'">'+title+' Login</span></a>').join('')+'</nav>'):'')+
+ '<div class="identity-body"><form id="account-form"><input type="hidden" name="role" value="'+role[0]+'"><input type="hidden" name="mode" value="'+mode+'">'+
  (mode!=='reset'?'<label>'+(mode==='forgot'?'School email':'Username')+'<input name="username" type="'+(mode==='forgot'?'email':'text')+'" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required></label>':'')+
  (mode!=='forgot'?'<div class="identity-password"><label>'+(mode==='reset'?'New password':'Password')+'<input id="school-password" name="password" type="password" minlength="'+(mode==='reset'?12:10)+'" maxlength="128" autocomplete="'+(mode==='reset'?'new-password':'current-password')+'" required></label>'+btn('Show password','showpassword','outline small')+'</div>':'')+
  (mode==='login'?'<label class="check"><input name="remember" type="checkbox">Remember me on this device</label>':'')+
@@ -504,7 +508,7 @@ function loginPage(){
  (mode==='login'?'<div id="google-signin" class="google-signin" hidden></div>':'')+
  (role[0]==='student'?'<div class="identity-divider">or explore at your pace</div>'+link('Continue as Guest <span aria-hidden="true">→</span>','placement','outline identity-guest'):'')+
  (mode==='login'&&credentials&&!demoReturn?'<p class="identity-status"><strong>'+role[1]+' demo</strong><br>Username <code>'+credentials[0]+'</code><br>Password <code>'+credentials[1]+'</code></p>':'')+
- (preview&&!demoReturn?'<p class="identity-status" role="status">School accounts are temporarily unavailable.</p>':'')+'<p class="identity-note">Learners, teachers and administrators each sign in with their own account.'+(role[0]==='student'?' Learning on your own? Continue as a guest and take the level test.':'')+'</p></section>';
+ (preview&&!demoReturn?'<p class="identity-status" role="status">School accounts are temporarily unavailable.</p>':'')+'<p class="identity-note">Learners, teachers and administrators each sign in with their own account.'+(role[0]==='student'?' Learning on your own? Continue as a guest and take the level test.':'')+'</p></div></section>';
 }
 function onboarding(){
  dialog.innerHTML='<div class="heading"><h2>Set up your adventure</h2>'+btn('Close','closedialog','outline small')+'</div><p>Choose the way you want to learn. You can change these preferences later.</p>'+preferenceForm(true);
@@ -541,11 +545,11 @@ function render(){
  { const open=route==='lesson'?lessons.find(x=>x.id===args[0]):null; document.body.toggleAttribute('data-lesson',Boolean(open&&unlocked(open.world))); }
  apply();chrome();engage.celebrate(state);
  if(route!=='friends'){friendsData=null;friendQuery='';friendResults=undefined;}
- const views={home:state.role==='parent'?parentPage:state.role==='teacher'?teacherPage:state.role==='student'?learnHome:home,friends:()=>engage.friendsPage(state,friendsData,{q:friendQuery,results:friendResults}),learn:learnPage,adventure:adventurePage,call:callPage,teach:teachPage,studio:state.role==='teacher'?studioPage:null,gardens:gardensPage,world:worldPage,lesson:lessonPage,game:gamePage,arcade:arcadePage,about,report,login:loginPage,recover:loginPage,activity:activityPage,tutor:tutorPage,writing:writingPage,placement:placementPage,rewards:()=>'<div id="rewards-root">'+rewardsPage(state)+'</div>',classroom:classroomPage,videos:videosPage,revision,progress:progressPage,materials,settings:settingsPage,parent:parentPage,teacher:state.role==='teacher'?teacherPage:null,admin:state.role==='admin'?adminPage:null,more:()=>intro('Explore LUGHA','Find a learning activity or manage your account.')+'<div class="grid two">'+nav.concat(state.role==='parent'?[['parent','Family progress','chart']]:state.role==='teacher'?[['teacher','Classrooms','chart']]:state.role==='admin'?[['admin','Content Studio','pen']]:[]).map(([url,title,symbol])=>link(icon(symbol)+' '+title,url,'outline')).join('')+'</div>'};
+ const views={home:state.role==='parent'?parentPage:state.role==='teacher'?teacherPage:state.role==='student'?learnHome:home,friends:()=>engage.friendsPage(state,friendsData,{q:friendQuery,results:friendResults}),learn:learnPage,adventure:adventurePage,call:callPage,teach:teachPage,studio:state.role==='admin'?studioPage:null,gardens:gardensPage,world:worldPage,lesson:lessonPage,game:gamePage,arcade:arcadePage,about,report,login:loginPage,recover:loginPage,activity:activityPage,tutor:tutorPage,writing:writingPage,placement:placementPage,rewards:()=>'<div id="rewards-root">'+rewardsPage(state)+'</div>',classroom:classroomPage,videos:videosPage,revision,progress:progressPage,materials,settings:settingsPage,parent:parentPage,teacher:state.role==='teacher'?teacherPage:null,admin:state.role==='admin'?adminPage:null,more:()=>intro('Explore LUGHA','Find a learning activity or manage your account.')+'<div class="grid two">'+nav.concat(state.role==='parent'?[['parent','Family progress','chart']]:state.role==='teacher'?[['teacher','Classrooms','chart']]:state.role==='admin'?[['admin','Content Studio','pen']]:[]).map(([url,title,symbol])=>link(icon(symbol)+' '+title,url,'outline')).join('')+'</div>'};
  disposeArcade();
  const demoBanner=state.demo?'<aside class="panel preview-banner"><strong>Demonstration account</strong><span>'+(demoReturn?'Practice scores and settings last until you refresh.':'Fictional records for testing.')+'</span></aside>':'';
  const previewBanner=preview&&!demoReturn?'<aside class="panel preview-banner" aria-label="Preview mode"><strong>Guest preview</strong><span>Explore lessons and play the Arcade. Scores and settings last until you refresh.</span></aside>':'';
- main.innerHTML=(document.body.hasAttribute('data-identity')?'':demoBanner+previewBanner)+(Object.hasOwn(views,route)&&views[route]||home)();
+ main.innerHTML=(document.body.hasAttribute('data-identity')?'':demoBanner+previewBanner)+(Object.hasOwn(views,route)&&views[route]||views.home)();
  mountCanvas();
  
  refreshVoiceList();
@@ -576,7 +580,7 @@ function render(){
   if(!target)return;
   target.innerHTML=list.length?list.map(row=>'<p>'+escape(row.name)+' · Learner '+escape(row.alias)+' · '+row.xp+' XP</p>').join(''):'<p>No shared classroom rankings are available.</p>';
  }).catch(e=>{if($('#class-rankings'))$('#class-rankings').textContent=e.message;});
- if((route==='teacher'||route==='home')&&state.role==='teacher')(args[0]==='courses'?loadCourses():loadClasses()).catch(e=>notify(e.message));
+ if((route==='teacher'||route==='home')&&state.role==='teacher')loadClasses().catch(e=>notify(e.message));
  if(route==='admin'&&!preview)api('admin/school').then(renderSchoolAdmin).catch(e=>notify(e.message));
  if(route==='admin'&&!preview)api('admin').then(list=>{if($('#accounts'))$('#accounts').innerHTML='<h3 style="margin-top:14px">Registered accounts</h3>'+list.map(x=>'<p>'+escape(x.email)+' · '+escape(x.role)+'</p>').join('');}).catch(e=>notify(e.message));
 }
@@ -792,6 +796,7 @@ async function action(name,raw){
   case 'tutorstop':stopAudio();return;
   case 'mic':mic();return;
   case 'room':await showRoom(raw);return;
+  case 'student':{const [room,uid]=raw.split(':');await showStudent(room,uid);return;}
   case 'visibility':{const [room,enabled]=raw.split(':');await api('classroom/visibility',{room,visible:enabled==='yes'});await showRoom(room);notify('Leaderboard visibility updated.');return;}
   case 'export':{
    const report=await api('classroom/report',{room:raw});
@@ -833,6 +838,7 @@ document.addEventListener('submit',async event=>{
  if(busy)return;
  busy=true;
  const form=event.target, data=Object.fromEntries(new FormData(form,event.submitter));
+ if(form.id==='account-form')form.classList.add('is-busy');
  try{
   if(form.classList.contains('pronunciation-upload')){
    const file=data.recording;
@@ -915,7 +921,6 @@ document.addEventListener('submit',async event=>{
    case 'filters':filters=data;render();break;
    case 'join-form':await api('join',data);assignments=await api('assignments');render();notify('Classroom joined.');break;
    case 'class-create':{const result=await api('classroom/create',data);form.reset();await loadClasses();await showRoom(result.code);notify('Classroom created.');break;}
-   case 'course-create':await api('courses',data);form.reset();await loadCourses();notify('Course draft saved.');break;
    case 'arcade-assign-form':await api('classroom/arcade',data);await showRoom(data.room);notify('Arcade challenge assigned.');break;
    case 'assign-form':await api('classroom/assign',data);await showRoom(data.room);notify('Activity assigned.');break;
    case 'content-form':{
@@ -926,7 +931,7 @@ document.addEventListener('submit',async event=>{
    case 'grade-form':await api('admin/grade',{email:data.email,grade:data.grade});form.reset();notify('Grade saved.');break;
    case 'chat-form':await sendTutor(data.message,event.submitter);break;
   }
- }catch(e){notify(e.message);}finally{busy=false;}
+ }catch(e){notify(e.message);}finally{form.classList.remove('is-busy');busy=false;}
 });
 document.addEventListener('change',event=>{
  const {id,value}=event.target;
@@ -939,7 +944,41 @@ document.addEventListener('change',event=>{
   form.elements.items.value=lesson?.items.map(x=>[x.ar,x.en,x.say].join(' | ')).join('\n')||'';
  }
 });
-window.addEventListener('hashchange',routeChange);
+/* Screens glide instead of jumping; browsers without view transitions, and the "Reduce motion" setting, simply switch. */
+const calm=()=>Boolean(state?.profile?.motion)||matchMedia('(prefers-reduced-motion: reduce)').matches;
+const isSignIn=name=>name==='login'||name==='recover';
+let enterTimer;
+/* Cards rise in one after another for a moment after arriving, then the class goes so later redraws stay still. */
+function enter(){
+ clearTimeout(enterTimer);main.classList.remove('tb-in','page-enter');
+ if(calm())return;
+ void main.offsetWidth;main.classList.add('page-enter');
+ enterTimer=setTimeout(()=>main.classList.remove('page-enter'),1100);
+}
+function onHashChange(){
+ const next=location.hash.slice(1).split('/'),within=document.body.hasAttribute('data-identity')&&isSignIn(next[0]);
+ document.body.toggleAttribute('data-identity-switching',within);
+ const show=()=>{routeChange();if(!within)enter();else main.classList.remove('tb-in');};
+ if(calm()||!document.startViewTransition){show();return;}
+ const order=['student','teacher','admin','forgot'],at=name=>Math.max(0,order.indexOf(name));
+ if(within)document.documentElement.dataset.glide=at(next[1])<at(args[0])?'back':'forward';
+ const run=document.startViewTransition(show);
+ run.ready.catch(()=>{});
+ run.finished.finally(()=>{delete document.documentElement.dataset.glide;});
+}
+window.addEventListener('hashchange',onHashChange);
+startMotion(calm);
+/* Click ripple. Drawn in its own layer over the control, so no button's layout changes. */
+document.addEventListener('pointerdown',event=>{
+ const control=event.target.closest?.('button,.btn,.nav-link,.identity-role');
+ if(!control||control.disabled||event.button!==0||calm())return;
+ const box=control.getBoundingClientRect(),clip=document.createElement('span'),dot=document.createElement('span');
+ clip.className='ripple-clip';clip.setAttribute('aria-hidden','true');
+ Object.assign(clip.style,{left:box.left+'px',top:box.top+'px',width:box.width+'px',height:box.height+'px',borderRadius:getComputedStyle(control).borderRadius,color:getComputedStyle(control).color});
+ const size=2*Math.hypot(box.width,box.height);
+ Object.assign(dot.style,{left:event.clientX-box.left+'px',top:event.clientY-box.top+'px',width:size+'px',height:size+'px',margin:-size/2+'px'});
+ clip.append(dot);(control.closest('dialog')||document.body).append(clip);setTimeout(()=>clip.remove(),650);
+});
 async function init(){
  try{
   state=await api('state');
