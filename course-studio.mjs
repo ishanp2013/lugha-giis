@@ -321,7 +321,15 @@ export async function studio(path, body, user, { limit, orChat, effectiveProfile
   const title = clean(body.title, 100);
   const instructions = clean(body.instructions, 800);
   const out = await orChat(draftPrompt(source, grade, title, instructions), { max: 3500, json: true });
-  const course = normaliseCourse({ ...parseModelJson(out), grade, ...(title ? { title } : {}) }, { id: newId(), grade, title, strict: false });
+  let course = normaliseCourse({ ...parseModelJson(out), grade, ...(title ? { title } : {}) }, { id: newId(), grade, title, strict: false });
+  if (course.reading.lines.length < 4) {
+   // publishing needs four reading lines; short material sometimes yields fewer, so ask once more for just those
+   try {
+    const extra = parseModelJson(await orChat(revisePrompt(course, 'Add short, simple reading lines so the reading has at least 5, using only words and facts already in this course.', ['reading']), { max: 3500, json: true }));
+    const longer = normaliseCourse({ ...course, reading: extra.reading, review: true }, { id: course.id, grade, strict: false, rebuildPairs: false });
+    if (longer.reading.lines.length > course.reading.lines.length) course = { ...course, reading: longer.reading };
+   } catch { /* keep the first draft; the publish screen says what is missing */ }
+  }
   const t = now();
   if (!user.sandbox) await run('INSERT INTO studio_courses(id,owner,title,grade,status,audience,json,created,updated) VALUES(?,?,?,?,?,?,?,?,?)', course.id, user.id, course.title, course.grade, 'draft', 'grade', JSON.stringify(course), t, t);
   return { draft: { id: course.id, status: 'draft', audience: 'grade', course } };

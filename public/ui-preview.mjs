@@ -1,9 +1,10 @@
 import { lessons } from './content.mjs';
 import { cabinets, difficulty, replayArcade } from './arcade-engine.mjs';
+import { levelNumber, xpForLevel } from './levels.mjs';
 
 const previewState={
  profile:{name:'Explorer',level:'Complete Beginner',goal:'Everyday Arabic',mode:'Normal',minutes:10,theme:'Light',avatar:'🦊',english:100,arabic:100,spacing:1.55,speed:.85,motion:false,audioInstructions:false,sound:false,onboarded:true,equipped:-1,leaderboard:false},
- role:'student',guest:true,ai:false,xp:0,gems:0,level:0,base:0,next:150,streak:0,longest:0,
+ role:'student',guest:true,ai:false,xp:0,gems:0,level:0,base:0,next:50,streak:0,longest:0,
  daily:false,dailyCount:0,weeklyCount:0,days:[],mastery:[],activity:[],completed:[],bosses:[],
  achievements:[],inventory:[],study:[],arcadeBests:[],
  frozenDays:[],freezes:0,freezeCost:50,maxFreezes:2,atRisk:false,todayXp:0,weekXp:0,dailyGoal:20,friendRequests:0
@@ -14,9 +15,9 @@ const publicQuestion=({answer,...question})=>question;
 export function createPreview(demo,role='student'){
  const current=structuredClone(previewState);
  const lessonRuns=new Map();
- const RANKS=[0,150,400,800,1400,2200,3200,4500];
+ const paidRewards=new Set();
  const exposeQuestion=({answer,explanation,...question})=>question;
- const addXp=(xp,gems=0)=>{current.xp+=xp;current.gems+=gems;current.level=RANKS.findLastIndex(value=>current.xp>=value);current.base=RANKS[current.level];current.next=RANKS[current.level+1]??null;current.todayXp+=xp;current.weekXp+=xp;const day=current.today;current.days=[...new Set([...current.days,day])];current.streak=Math.max(current.streak,1);current.longest=Math.max(current.longest,current.streak);};
+ const addXp=(xp,gems=0)=>{current.xp+=xp;current.gems+=gems;current.level=levelNumber(current.xp)-1;current.base=xpForLevel(current.level+1);current.next=xpForLevel(current.level+2);current.todayXp+=xp;current.weekXp+=xp;const day=current.today;current.days=[...new Set([...current.days,day])];current.streak=Math.max(current.streak,1);current.longest=Math.max(current.longest,current.streak);};
  current.today=new Date().toLocaleDateString('en-CA');
  if(demo){
   Object.assign(current,{demo:true,guest:false,role});
@@ -261,6 +262,14 @@ export function createPreview(demo,role='student'){
      {reply:'مُمْتَازٌ! أُرِيدُ عَصِيرًا. وَأَنْتَ؟',transliteration:'Mumtāz! Urīdu ʿaṣīran. Wa anta?',translation:'Excellent! I want juice. And you?',tip:'Say “urīdu” to mean “I want”.',suggestions:[{ar:'أُرِيدُ مَاءً',tr:'Urīdu māʾan',en:'I want water'}]}
     ][Math.min(said-1,2)]||{reply:'رَائِعٌ! إِلَى اللِّقَاءِ.',transliteration:'Rāʾiʿ! Ilā l-liqāʾ.',translation:'Great! See you later.',tip:'',suggestions:[]};
     return {...demo,mood:'happy'};
+   }
+   if(path==='reward'){
+    const stars=Math.min(3,Math.max(0,Number.parseInt(body.stars,10)||0)),pct=Math.min(100,Math.max(0,Number.parseInt(body.pct,10)||0));
+    const xp={game:4+stars*4,talk:15,placement:30,badge:20,topic:8,quiz:3+Math.round(pct/10)}[body.kind]||0;
+    const key=body.kind+':'+body.target;
+    if(!xp||paidRewards.has(key))return {earned:false,xp:0,state:current};
+    paidRewards.add(key);addXp(xp);
+    return {earned:true,xp,state:current};
    }
    if(path==='teaching/complete'){
     const right=Math.min(40,Math.max(0,Number.parseInt(body.correct,10)||0));

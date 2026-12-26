@@ -12,6 +12,7 @@ import { tierFor } from './public/grade.mjs';
 import { sceneById, characterById } from './public/call-data.mjs';
 import { teachingIds as schoolIds } from './public/teachings.mjs';
 import { STANDARD_TEACHINGS } from './public/standard-arabic.mjs';
+import { levelNumber, xpForLevel } from './public/levels.mjs';
 const teachingIds = schoolIds.concat(STANDARD_TEACHINGS.map(t => t.id));
 const BADGE_IDS = ['first-steps','placed','word-collector','word-hoarder','course-1','course-5','perfect','game-on','game-master','chatterbox','conversationalist','streak-3','streak-7','everyday','level-5'];
 const GAME_KINDS = ['match','memory','build','listen','speed'];
@@ -64,7 +65,6 @@ const weekOf = time=>{
  return date.toISOString().slice(0,10);
 };
 const defaults = {name:'Explorer',level:'Complete Beginner',goal:'Everyday Arabic',mode:'Normal',minutes:10,theme:'Light',avatar:'🦊',english:100,arabic:100,spacing:1.55,speed:.85,motion:false,audioInstructions:false,sound:false,onboarded:false,equipped:-1,leaderboard:false};
-const ranks = [0,150,400,800,1400,2200,3200,4500];
 const ttsCache=new Map();
 const GRADE_LIST=['KG','Grade 1','Grade 2','Grade 3','Grade 4','Grade 5','Grade 6','Grade 7','Grade 8','Grade 9','Grade 10','Grade 11','Grade 12'];
 const streakKinds=['lesson','boss','game','writing','video','revision','arcade'];
@@ -158,6 +158,12 @@ async function limit(key,max,ms){
  );
  if(counted.hits>max)fail(429,'Too many requests. Try again later.');
 }
+/* A school usually shares one internet address, so the ceilings per address are high and password guessing
+   is limited by counting wrong attempts for each account. */
+async function blockGuessing(key,max){
+ const row=await one('SELECT hits,expires FROM rate_limits WHERE key=?',hash(key));
+ if(row&&row.expires>Date.now()&&row.hits>=max)fail(429,'Too many wrong passwords. Try again in 15 minutes.');
+}
 function settings(body,current,guest=false){
  const profile={...current};
  for(const [key,values] of Object.entries({mode:['Normal','Special','Dyslexia'],level:['Complete Beginner','Beginner','Intermediate','Advanced'],theme:['Light','Dark','Cream','High contrast'],avatar:['🦊','🌟','🌙','🐪','🌵'],minutes:[5,10,15,20],dailyGoal:GOALS})) if(values.includes(body[key]))profile[key]=body[key];
@@ -184,7 +190,7 @@ async function state(user){
  const mastery=await query('SELECT word,hits,misses,due FROM mastery WHERE uid=?',user.id);
  const xp=activity.reduce((sum,x)=>sum+x.xp,0);
  const gems=activity.reduce((sum,x)=>sum+x.gems,0);
- const level=ranks.findLastIndex(value=>xp>=value);
+ const level=levelNumber(xp)-1;
  const kindCount=kind=>activity.filter(x=>x.kind===kind).length;
  const arcadeBests=await arcade.bests(user.id);
  const achievements=[
@@ -214,7 +220,7 @@ async function state(user){
  ];
  const week=weekOf(Date.now());
  const weeklyCount=activity.filter(x=>x.kind==='lesson'&&weekOf(x.at)===week).length;
- return {viewing:await query('SELECT lesson,slide,visited,completed_at FROM lesson_viewing WHERE uid=?',user.id),arcadeBests,weeklyCount,week,journeys:await query('SELECT lesson,score,accuracy,completed_at FROM learning_journeys WHERE uid=? AND completed_at IS NOT NULL ORDER BY completed_at DESC LIMIT 30',user.id),profile:await effectiveProfile(user),role:user.role,demo:!!user.demo||user.id.startsWith('demo-'),guest:!user.email,activity,completed,bosses,days:[...past],streak,longest,frozenDays:[...frozen],freezes,freezeCost:FREEZE_COST,maxFreezes:MAX_FREEZES,atRisk:streak>0&&!past.has(today()),today:today(),friendRequests:user.email&&user.role==='student'?await pendingRequestCount(user.id):0,todayXp,weekXp,dailyGoal:GOALS.includes(savedGoal)?savedGoal:20,mastery,xp,gems,level,next:ranks[level+1]||null,base:ranks[level],achievements,inventory:(await query('SELECT item FROM inventory WHERE uid=?',user.id)).map(x=>x.item),study:await query('SELECT lesson,at FROM study WHERE uid=? ORDER BY at DESC',user.id),daily:activity.some(x=>x.key==='quest:'+today()),dailyCount:activity.filter(x=>x.kind==='lesson'&&dayOf(x.at)===today()).length,ai:!!(process.env.GEMINI_API_KEY||orKeys().length)};
+ return {uid:user.id,viewing:await query('SELECT lesson,slide,visited,completed_at FROM lesson_viewing WHERE uid=?',user.id),arcadeBests,weeklyCount,week,journeys:await query('SELECT lesson,score,accuracy,completed_at FROM learning_journeys WHERE uid=? AND completed_at IS NOT NULL ORDER BY completed_at DESC LIMIT 30',user.id),profile:await effectiveProfile(user),role:user.role,demo:!!user.demo||user.id.startsWith('demo-'),guest:!user.email,activity,completed,bosses,days:[...past],streak,longest,frozenDays:[...frozen],freezes,freezeCost:FREEZE_COST,maxFreezes:MAX_FREEZES,atRisk:streak>0&&!past.has(today()),today:today(),friendRequests:user.email&&user.role==='student'?await pendingRequestCount(user.id):0,todayXp,weekXp,dailyGoal:GOALS.includes(savedGoal)?savedGoal:20,mastery,xp,gems,level,next:xpForLevel(level+2),base:xpForLevel(level+1),achievements,inventory:(await query('SELECT item FROM inventory WHERE uid=?',user.id)).map(x=>x.item),study:await query('SELECT lesson,at FROM study WHERE uid=? ORDER BY at DESC',user.id),daily:activity.some(x=>x.key==='quest:'+today()),dailyCount:activity.filter(x=>x.kind==='lesson'&&dayOf(x.at)===today()).length,ai:!!(process.env.GEMINI_API_KEY||orKeys().length)};
 }
 async function openWorld(uid,index){
  return index===0||!!(await one('SELECT 1 FROM activity WHERE uid=? AND key=?',uid,'boss:'+(index-1)));
@@ -314,15 +320,17 @@ async function submit(user,body){
    await run('UPDATE attempts SET misses=misses+1 WHERE id=?',attempt.id);
    return {correct,explanation:q.explanation};
   }
-  if(q.item&&q.type!=='trace')await award(user.id,'answer:'+attempt.kind+':'+attempt.target+':'+q.item,'answer',q.item,10,0);
+  // guessing until it is right earns less than knowing it
+  const score=Math.round(100*questions.length/(questions.length+attempt.misses));
+  if(q.item&&q.type!=='trace')await award(user.id,'answer:'+attempt.kind+':'+attempt.target+':'+q.item,'answer',q.item,Math.max(2,Math.round(score/10)),0);
   const position=attempt.position+1;
   const finished=position===questions.length;
   await run('UPDATE attempts SET position=?,finished=? WHERE id=?',position,+finished,attempt.id);
   if(!finished)return {correct,position,next:expose(questions[position])};
   const {kind,target}=attempt;
   const key=kind+':'+target+(['game','revision'].includes(kind)?':'+today():'');
-  const score=Math.round(100*questions.length/(questions.length+attempt.misses));
-  const earned=await award(user.id,key,kind,target,({lesson:50,boss:250,game:30,writing:15,video:20,revision:25})[kind],kind==='boss'?20:kind==='lesson'?5:2,score);
+  const full=({lesson:50,boss:250,game:30,writing:15,video:20,revision:25})[kind];
+  const earned=await award(user.id,key,kind,target,Math.max(5,Math.round(full*score/100)),kind==='boss'?20:kind==='lesson'?5:2,score);
   if(earned&&kind==='boss'&&score===100)await award(user.id,'perfect:'+target,'quiz',target,100,5,score);
   const current=await state(user);
   if(current.dailyCount>=2)await award(user.id,'quest:'+today(),'quest',today(),100,10);
@@ -409,9 +417,9 @@ export async function api(req,res,path){
   if(!postgresEnabled())fail(503,'Connect Supabase to upload teacher recordings.');
   return uploadPronunciation(user,body,id(),fail);
  }
- if(path==='/api/config')return {googleClientId:googleClientId()};
+ if(path==='/api/config')return {googleClientId:googleClientId(),recovery:postgresEnabled()};
  if(path==='/api/google'){
-  await limit('auth:'+req.socket.remoteAddress,20,900000);
+  await limit('auth:'+req.socket.remoteAddress,3000,900000);
   if(!googleClientId())fail(503,'Google sign-in is not set up yet.');
   let who;
   try{who=await verifyGoogleToken(body.credential);}catch(error){fail(401,error.message);}
@@ -433,7 +441,7 @@ export async function api(req,res,path){
  }
  if(path==='/api/guest'){
   if(user)return state(user);
-  await limit('guest:'+req.socket.remoteAddress,30,3600000);
+  await limit('guest:'+req.socket.remoteAddress,3000,3600000);
   const uid=id();
   await run('INSERT INTO users VALUES(?,?,?,?,?)',uid,null,null,'student',JSON.stringify(defaults));
   await session(res,uid);
@@ -441,9 +449,10 @@ export async function api(req,res,path){
  }
  if(path==='/api/recover'){
   if(!postgresEnabled())fail(503,'Password recovery is unavailable on this deployment.');
-  await limit('recover:'+req.socket.remoteAddress,4,900000);
+  await limit('recover:'+req.socket.remoteAddress,100,900000);
   const email=text(body.email,254).toLowerCase();
   if(!/^[^ @]+@[^ @]+\.[^ @]+$/.test(email))fail(400,'Enter your school email address.');
+  await limit('recover-email:'+email,3,900000);
   const registered=await one('SELECT demo,disabled_at FROM users WHERE email=?',email);
   if(registered&&!registered.demo&&!registered.disabled_at){
    const result=await supabaseAuth('recover',{data:{email}});
@@ -453,7 +462,7 @@ export async function api(req,res,path){
  }
  if(path==='/api/reset'){
   if(!postgresEnabled())fail(503,'Password recovery is unavailable on this deployment.');
-  await limit('reset:'+req.socket.remoteAddress,6,900000);
+  await limit('reset:'+req.socket.remoteAddress,100,900000);
   const token=text(body.token,256), password=body.password;
   if(!/^[a-zA-Z0-9_-]{20,256}$/.test(token)||typeof password!=='string'||password.length<12||password.length>128)fail(400,'Use a valid link and a password of at least 12 characters.');
   const verification=await supabaseAuth('verify',{data:{token_hash:token,type:'recovery'}});
@@ -466,15 +475,18 @@ export async function api(req,res,path){
   return {reset:true};
  }
  if(path==='/api/login'||path==='/api/register'){
-  await limit('auth:'+req.socket.remoteAddress,20,900000);
+  await limit('auth:'+req.socket.remoteAddress,3000,900000);
   const email=text(body.email,254).toLowerCase(), password=body.password;
   if(!/^[^ @]+@[^ @]+\.[^ @]+$/.test(email)||typeof password!=='string'||password.length<10||password.length>128)fail(400,'Enter a valid email and a password of 10–128 characters.');
+  const wrong='wrong:'+req.socket.remoteAddress+':'+email, wrongHere='wrong-address:'+req.socket.remoteAddress;
+  if(path.endsWith('login')){await blockGuessing(wrong,10);await blockGuessing(wrongHere,300);}
+  const refuse=async()=>{await limit(wrong,1e9,900000);await limit(wrongHere,1e9,900000);fail(401,'The email or password is incorrect.');};
   let account;
   if(postgresEnabled()){
    if(path.endsWith('register'))fail(403,'Accounts are created by authorised school administrators.');
    const identity=await supabaseAuth('token?grant_type=password',{data:{email,password}});
    if(identity.status>=500)fail(502,'The school sign-in service is temporarily unavailable.');
-   if(!identity.ok||!identity.data.user?.id)fail(401,'The email or password is incorrect.');
+   if(!identity.ok||!identity.data.user?.id)await refuse();
    account=await one('SELECT * FROM users WHERE auth_id=?',identity.data.user.id);
    if(!account||account.disabled_at||(account.demo||email.endsWith('@lugha.example'))&&!demoAllowed(req.headers.host))fail(403,'This account is unavailable on this deployment.');
   }else if(path.endsWith('register')){
@@ -490,7 +502,7 @@ export async function api(req,res,path){
    account=await one('SELECT * FROM users WHERE email=?',email);
    const stored=account?.password||'unregistered:'+Buffer.alloc(64).toString('hex');
    const [salt]=stored.split(':');
-   if(!timingSafeEqual(Buffer.from(stored.split(':')[1],'hex'),Buffer.from(passwordHash(password,salt).split(':')[1],'hex'))||!account)fail(401,'The email or password is incorrect.');
+   if(!timingSafeEqual(Buffer.from(stored.split(':')[1],'hex'),Buffer.from(passwordHash(password,salt).split(':')[1],'hex'))||!account)await refuse();
   }
   if(path.endsWith('login')&&body.role!==undefined&&body.role!==account.role&&!(body.role==='teacher'&&account.role==='admin'))fail(403,'Use the sign-in option assigned to your account.');
   if(user){const token=/\blugha=([a-f0-9]{48})/.exec(req.headers.cookie)?.[1];if(token)await run('DELETE FROM sessions WHERE token=?',hash(token));}
@@ -531,7 +543,7 @@ export async function api(req,res,path){
   /* Topic pictures, safe by design: nothing is shown unless an AI reviewer has LOOKED at the exact picture and approved it.
      Fails closed: any doubt, error or missing AI key means no picture. Decisions are remembered, so each word is judged once. */
   if(process.env.LUGHA_WEB_IMAGES==='0'||!orKeys().length||!(await getSettings()).pictures)return {data:null};
-  await limit('img:'+req.socket.remoteAddress,90,60000);
+  await limit('img:'+req.socket.remoteAddress,900,60000);
   const q=text(body.q,50).replace(/\([^)]*\)/g,' ').replace(/[^\p{L}\s'-]/gu,' ').replace(/\s+/g,' ').trim();
   const topic=text(body.topic,80).replace(/[^\p{L}\p{N}\s'-]/gu,' ').trim();
   if(!q||!/^[\p{Script=Latin}\s'-]+$/u.test(q))return {data:null};
@@ -755,7 +767,7 @@ export async function api(req,res,path){
   return {reply:text(card.reply,400),transliteration:text(card.transliteration,400),translation:text(card.translation,400),tip:text(card.tip,240),suggestions,mood:['happy','idle','sad'].includes(card.mood)?card.mood:'happy'};
  }
  if(path==='/api/teaching/complete'){
-  if(user?.role!=='student'||!user.email)fail(403,'Sign in as a student to save your progress.');
+  if(user?.role!=='student')fail(403,'Sign in as a student to save your progress.');
   await limit('teach-done:'+user.id,20,60000);
   const lesson=text(body.id,40),total=Math.min(40,Math.max(1,Number.parseInt(body.total,10)||1)),right=Math.min(total,Math.max(0,Number.parseInt(body.correct,10)||0));
   if(!teachingIds.includes(lesson))fail(404,'Unknown teaching.');
@@ -764,7 +776,7 @@ export async function api(req,res,path){
  }
  if(path==='/api/reward'){
   /* Small, capped XP for mini-games, conversation practice, the placement test and badges. Each key pays once. */
-  if(user?.role!=='student'||!user.email)fail(403,'Sign in as a student to save rewards.');
+  if(user?.role!=='student')fail(403,'Sign in as a student to save rewards.');
   await limit('reward:'+user.id,40,60000);
   const kind=text(body.kind,12),target=text(body.target,60).replace(/[^a-z0-9:_-]/gi,'').slice(0,50);
   if(!['game','talk','placement','badge','topic','quiz'].includes(kind)||!target)fail(400,'Unknown reward.');
@@ -776,7 +788,9 @@ export async function api(req,res,path){
   if(!valid)fail(400,'Unknown reward.');
   const pct=Math.min(100,Math.max(0,Number.parseInt(body.pct,10)||0));
   const rule={game:[4+stars*4,0,'game:'+target+':'+today()],talk:[15,1,'talk:'+target+':'+today()],placement:[30,2,'placement'],badge:[20,2,'badge:'+target],topic:[8,0,'topic:'+target],quiz:[3+Math.round(pct/10),0,'quiz:'+target+':'+today()]}[kind];
-  const paidToday=(await one("SELECT COALESCE(SUM(xp),0) AS n FROM activity WHERE uid=? AND kind='arcade' AND (key LIKE 'game:%' OR key LIKE 'talk:%' OR key LIKE 'quiz:%' OR key LIKE 'topic:%') AND at>=?",user.id,today()))?.n||0;
+  // "today" is the school day in the UAE, so compare days rather than UTC timestamps
+  const recent=await query("SELECT xp,at FROM activity WHERE uid=? AND kind='arcade' AND (key LIKE 'game:%' OR key LIKE 'talk:%' OR key LIKE 'quiz:%' OR key LIKE 'topic:%') AND at>=?",user.id,today(-1));
+  const paidToday=recent.filter(x=>dayOf(x.at)===today()).reduce((sum,x)=>sum+x.xp,0);
   if(Number(paidToday)+rule[0]>REWARD_DAILY_CAP&&['game','talk','quiz','topic'].includes(kind))return {earned:false,xp:0,capped:true,state:await state(await one('SELECT * FROM users WHERE id=?',user.id))};
   const earned=await award(user.id,rule[2],'arcade',kind+':'+target,rule[0],rule[1],null);
   return {earned,xp:earned?rule[0]:0,state:await state(await one('SELECT * FROM users WHERE id=?',user.id))};

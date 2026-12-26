@@ -317,6 +317,9 @@ export function mountStudio(root, ctx) {
  }
  function dialogView() {
   const c = draft.course;
+  // say what is missing before the teacher presses publish, not after
+  const missing = [[c.words.length, 4, 'key words'], [c.reading.lines.length, 4, 'reading lines'], [c.questions.length, 5, 'quiz questions']]
+   .filter(([have, need]) => have < need).map(([have, need, what]) => `${need - have} more ${what}`);
   return `<div class="st-scrim" data-act="cancel"><div class="st-dialog" role="dialog" aria-modal="true" aria-labelledby="st-dt" data-stop>
    <h2 id="st-dt">Publish to students?</h2>
    <p>Students will be able to open this chapter and take its quiz. This is what they will see:</p>
@@ -324,8 +327,9 @@ export function mountStudio(root, ctx) {
    <fieldset class="st-aud"><legend>Who can see it</legend>
     <label><input type="radio" name="aud" value="grade" checked> All students in ${e(GRADES[c.grade])}</label>
     ${rooms.map(r => `<label><input type="radio" name="aud" value="${e(r.id)}"> Classroom: ${e(r.name)}</label>`).join('')}</fieldset>
+   ${missing.length ? `<p class="st-error" role="alert">Add ${missing.join(' and ')} before publishing. You can ask the AI to add them.</p>` : ''}
    ${dialog.error ? `<p class="st-error" role="alert">${e(dialog.error)}</p>` : ''}
-   <div class="st-dact"><button class="st-btn" data-act="cancel">Cancel</button><button class="tb-go st-go" data-act="confirm"${dialog.busy ? ' disabled' : ''}>${dialog.busy ? 'Publishing...' : 'Yes, publish to students'}</button></div></div></div>`;
+   <div class="st-dact"><button class="st-btn" data-act="cancel">Cancel</button><button class="tb-go st-go" data-act="confirm"${dialog.busy || missing.length ? ' disabled' : ''}>${dialog.busy ? 'Publishing...' : 'Yes, publish to students'}</button></div></div></div>`;
  }
  const keepScroll = () => window.scrollY || 0;
  async function save(quiet) {

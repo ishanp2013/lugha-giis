@@ -1,3 +1,4 @@
+import { submitReward } from './rewards.mjs';
 /* "Call a friend": a live voice conversation with an animated LUGHA character.
    The student talks (browser speech recognition) or types, the AI answers in Arabic, and the character speaks it
    with their own voice while their mouth moves. Every place you can call has its own animated background. */
@@ -182,7 +183,7 @@ export function mountCall(root, ctx) {
   stopAll();
   root.innerHTML = `<div class="call-summary" data-scene="${sc.id}"><div class="call-bg">${sceneSvg(sc)}</div><div class="call-card"><div class="call-sum-char">${FACES[ch.id]('happy', 130)}</div><h2>${spoken >= 3 ? 'Great call!' : 'Call ended'}</h2><p>${spoken >= 3 ? `You talked with ${ch.name} for ${fmt(secs)} and said ${spoken} ${spoken === 1 ? 'thing' : 'things'} in Arabic.` : `Say at least 3 things next time to earn XP.`}</p><div class="call-reward" hidden></div>${saved.length ? `<div class="call-tips"><h3>Things to remember</h3>${saved.map(t => `<p>💡 ${escape(t)}</p>`).join('')}</div>` : ''}<div class="call-sum-actions"><button type="button" class="btn call-go" data-act="again">📞 Call again</button><button type="button" class="btn outline" data-act="setup">Change friend or place</button></div></div></div>`;
   if (spoken >= 3) {
-   try { const r = await api('call/complete', { scene: pick.scene, turns: spoken }); if (!alive) return; if (r.state) onState(r.state); const box = $('.call-reward'); if (box) { box.hidden = false; box.textContent = r.earned ? '⚡ XP earned for today’s call!' : 'You already earned XP for this place today. Try a new one!'; } } catch { /* the call still counts as practice */ }
+   const r = await submitReward('call/complete', { scene: pick.scene, turns: spoken }); if (!alive || !r) return; const box = $('.call-reward'); if (box) { box.hidden = false; box.textContent = r.earned ? '⚡ XP earned for today’s call!' : 'You already earned XP for this place today. Try a new one!'; }
   }
  }
 

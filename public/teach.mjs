@@ -7,7 +7,9 @@ import { TEACHINGS } from './teachings.mjs';
 import { gradeNumber } from './grade.mjs';
 import { savedPlacement } from './placement.mjs';
 import { getPrefs, setPrefs } from './modes.mjs';
-import { track as rewardTrack, currentLevel, dailyProgress, celebrate } from './rewards.mjs';
+import { track as rewardTrack, submitReward, currentLevel, dailyProgress, celebrate } from './rewards.mjs';
+
+const pressHint = q => `Choose an answer, or press 1 to ${q?.options?.length || 3}`;
 import { roadmapHTML } from './roadmap.mjs';
 import { mountGame, GAMES } from './minigames.mjs';
 import { mountTalk } from './talk.mjs';
@@ -265,7 +267,7 @@ export function mountTeach(root, ctx) {
   setLayla(t); setCrumb(t.title);
   const sec = course[index], blocks = sec.blocks;
   document.body.dataset.tbplayer = '1';
-  let shown = 1, xp = 0, right = 0, asked = 0, finished = false, reward = '', animate = -1;
+  let shown = 1, right = 0, asked = 0, finished = false, reward = '', animate = -1;
   const picks = {};
   const view = (b, i) => {
    if (b.k === 'objectives') return `<h2>${escape(t.title)}</h2><p class="tb-lead">This lesson takes about ${t.minutes} minutes. By the end you will be able to:</p>${t.objectives.map(o => line(o.ar, o.en)).join('')}`;
@@ -282,12 +284,12 @@ export function mountTeach(root, ctx) {
   function render() {
    const total = blocks.length;
    root.innerHTML = `<div class="tb-player">
-    <header class="tb-ptop"><a class="tb-x" href="#teach/${t.id}" aria-label="Close and go to contents">&#10005;</a><span class="tb-ptitle">${escape(sec.title)} · ${Math.min(shown, total)} of ${total}</span><span class="tb-xp" aria-label="${xp} points">${I.bolt} ${xp}</span></header>
+    <header class="tb-ptop"><a class="tb-x" href="#teach/${t.id}" aria-label="Close and go to contents">&#10005;</a><span class="tb-ptitle">${escape(sec.title)} · ${Math.min(shown, total)} of ${total}</span><span class="tb-xp" aria-label="${right} right answers">&#10003; ${right}</span></header>
     <div class="tb-pbar"><i style="width:${Math.round(100 * (finished ? 1 : (shown - (waiting() ? 1 : 0)) / total))}%"></i></div>
     <div class="tb-flow">${blocks.slice(0, shown).map((b, i) => `<section class="tb-block ${b.k === 'q' ? 'q' : ''} ${i === animate ? 'tb-new' : ''}" data-i="${i}">${view(b, i)}</section>`).join('')}
      ${finished ? `<section class="tb-block tb-new tb-done"><div class="tb-badge">${sec.star ? '&#9733;' : '&#10003;'}</div><h2>${nextIndex < 0 ? 'Course complete' : 'Topic complete'}</h2><p>${asked ? `You got <b>${right}</b> of <b>${asked}</b> right.` : 'Nicely done.'}</p>${reward ? `<p class="tb-reward">${escape(reward)}</p>` : ''}</section>` : ''}</div>
     <div class="tb-cta">${finished ? `<a class="tb-go ghost" href="#teach/${t.id}">Contents</a>${document.body.dataset.style !== 'focus' ? `<a class="tb-go ghost" href="#teach/${t.id}/games">Play a quick game</a>` : ''}${nextIndex >= 0 ? `<a class="tb-go" href="#teach/${t.id}/${nextIndex}">Next: ${escape(course[nextIndex].title)}</a>` : '<a class="tb-go" href="#home">All courses</a>'}`
-     : waiting() ? '<span class="tb-hint">Choose an answer, or press 1, 2, 3</span>' : `<button type="button" class="tb-go" data-act="next">${shown < total ? 'Continue' : 'Complete topic'}</button>`}</div></div>`;
+     : waiting() ? '<span class="tb-hint">${pressHint(blocks[shown - 1])}</span>' : `<button type="button" class="tb-go" data-act="next">${shown < total ? 'Continue' : 'Complete topic'}</button>`}</div></div>`;
    hydrate(root);
    const fresh = root.querySelector('.tb-new');
    if (fresh && animate >= 0) fresh.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -298,15 +300,19 @@ export function mountTeach(root, ctx) {
    const firstTime = !progressOf(t.id).done.includes(index);
    const progress = saveProgress(t.id, p => { if (!p.done.includes(index)) p.done.push(index); p.sections[index] = { right, asked }; });
    render();
-   if (firstTime) { void rewardTrack('topic', { target: t.id + ':' + index, words: sec.title.startsWith('Key words') ? sec.blocks.filter(x => x.k === 'word').length : 0 }); if (document.body.dataset.style !== 'focus') celebrate({ kind: 'lesson', mark: '✓', kicker: 'Topic complete', title: sec.title, sub: asked ? `${right} of ${asked} right` : 'Nicely done.', xp: 10 + xp }); }
+   if (firstTime) void rewardTrack('topic', { target: t.id + ':' + index, words: sec.title.startsWith('Key words') ? sec.blocks.filter(x => x.k === 'word').length : 0 }).then(paid => { if (document.body.dataset.style !== 'focus') celebrate({ kind: 'lesson', mark: '✓', kicker: 'Topic complete', title: sec.title, sub: asked ? `${right} of ${asked} right` : 'Nicely done.', xp: paid }); });
    if (progress.done.length >= course.length && !progress.rewarded) {
-    void rewardTrack('course', { track: t.track || 'school' });
+    // count the course once, even if saving the XP fails and the last topic is finished again
+    if (!progress.counted) { saveProgress(t.id, p => { p.counted = true; }); void rewardTrack('course', { track: t.track || 'school' }); }
     const sum = Object.values(progress.sections).reduce((a, s) => ({ r: a.r + s.right, q: a.q + s.asked }), { r: 0, q: 0 });
-    try { const res = await api('teaching/complete', { id: t.id, correct: sum.r, total: Math.max(1, sum.q) }); if (!alive) return; if (res.state) onState(res.state); reward = res.earned ? 'XP added to your profile.' : 'You already earned XP for this course today.'; saveProgress(t.id, p => { p.rewarded = true; }); } catch { /* progress is saved on this device */ }
+    const res = await submitReward('teaching/complete', { id: t.id, correct: sum.r, total: Math.max(1, sum.q) });
+    saveProgress(t.id, p => { p.rewarded = true; }); // a reward that could not be sent is queued, so it is not asked for twice
+    if (!alive) return;
+    reward = !res ? '' : res.earned ? 'XP added to your profile.' : 'You already earned XP for this course today.';
     if (alive) render();
    }
   }
-  const pick = (i, k) => { const b = blocks[i]; if (!b || b.k !== 'q' || picks[i] !== undefined) return; picks[i] = k; asked++; if (k === b.answer) { right++; xp += 10; } render(); const text = b.options[b.answer]; if (isAr(text)) hear(text); };
+  const pick = (i, k) => { const b = blocks[i]; if (!b || b.k !== 'q' || picks[i] !== undefined) return; picks[i] = k; asked++; if (k === b.answer) { right++; } render(); const text = b.options[b.answer]; if (isAr(text)) hear(text); };
   const advance = () => { if (finished || waiting()) return; if (shown < blocks.length) { shown++; animate = shown - 1; render(); } else complete(); };
   root.addEventListener('click', event => {
    const el = event.target.closest('[data-act]'); if (!el || !root.contains(el)) return;
@@ -359,9 +365,9 @@ export function mountTeach(root, ctx) {
   const make = n => { const { mean, find: findQ } = wordChecks(t); const all = shuffle([...t.questions.map(normQ).map(mixQ).map(q => ({ k: 'q', ...q })), ...pairQuestions(t), ...shuffle(t.words).slice(0, 6).map((w, k) => (k % 2 ? findQ(w) : mean(w)))]); return n === 'all' ? all : all.slice(0, Number(n)); };
   const draw = () => {
    if (phase === 'setup') return frame(t, 'Quiz', 'Test yourself on everything in this course.', `<div class="tb-setup"><p class="tb-lead">How many questions?</p><div class="tb-chips">${['5', '10', 'all'].map(n => `<button type="button" class="tb-chip" data-act="start" data-n="${n}">${n === 'all' ? 'All questions' : n + ' questions'}</button>`).join('')}</div></div>`);
-   if (phase === 'done') { const pct = Math.round(100 * score / questions.length); if (!tracked) { tracked = true; void rewardTrack('quiz', { pct, target: t.id }); } return frame(t, 'Quiz', 'Your result', `<div class="tb-result"><div class="tb-badge">${pct >= 80 ? '&#9733;' : '&#10003;'}</div><h2>${score} of ${questions.length} correct</h2><p class="tb-muted">${pct >= 80 ? 'Excellent work.' : pct >= 50 ? 'Good progress. A little more practice will help.' : 'Keep going. Review the topics and try again.'}</p>${missed.length ? `<h3>Review these</h3>${missed.map(m => `<div class="tb-miss"><b>${escape(m.ar ? m.ar + '  ' : '')}${escape(m.en)}</b><p>${escape(m.options[m.answer])}. ${escape(m.why || '')}</p></div>`).join('')}` : ''}<div class="tb-toolbar"><button type="button" class="tb-go" data-act="again">Try again</button></div></div>`); }
+   if (phase === 'done') { const pct = Math.round(100 * score / questions.length); if (!tracked) { tracked = true; void rewardTrack('quiz', { pct, target: t.id }); } return frame(t, 'Quiz', 'Your result', `<div class="tb-result"><div class="tb-badge">${pct >= 80 ? '&#9733;' : '&#10003;'}</div><h2>${score} of ${questions.length} correct</h2><p class="tb-muted">${pct >= 80 ? 'Excellent work.' : pct >= 50 ? 'Good progress. A little more practice will help.' : 'Keep going. Review the topics and try again.'}</p>${missed.length ? `<h3>Review these</h3>${missed.map(m => `<div class="tb-miss"><b>${escape(m.ar ? m.ar + '  ' : '')}${escape(m.en)}</b><p>${escape(m.options[m.answer])}. ${escape(m.why || '')}</p></div>`).join('')}` : ''}<div class="tb-toolbar"><button type="button" class="tb-go" data-act="again">Try again</button><a class="tb-go ghost" href="#teach/${t.id}">Back to course</a></div></div>`); }
    const b = questions[i], locked = picked !== null;
-   frame(t, 'Quiz', `Question ${i + 1} of ${questions.length}`, `<div class="tb-qbar"><i style="width:${Math.round(100 * i / questions.length)}%"></i></div><div class="tb-block">${qHead(b)}${optionsHtml(b, locked ? picked : undefined, i, 'qpick')}${why(b, locked ? picked : undefined)}</div>${locked ? `<div class="tb-toolbar"><button type="button" class="tb-go" data-act="qnext">${i + 1 < questions.length ? 'Next question' : 'See result'}</button></div>` : '<p class="tb-hint">Choose an answer, or press 1, 2, 3</p>'}`);
+   frame(t, 'Quiz', `Question ${i + 1} of ${questions.length}`, `<div class="tb-qbar"><i style="width:${Math.round(100 * i / questions.length)}%"></i></div><div class="tb-block">${qHead(b)}${optionsHtml(b, locked ? picked : undefined, i, 'qpick')}${why(b, locked ? picked : undefined)}</div>${locked ? `<div class="tb-toolbar"><button type="button" class="tb-go" data-act="qnext">${i + 1 < questions.length ? 'Next question' : 'See result'}</button></div>` : '<p class="tb-hint">' + pressHint(b) + '</p>'}`);
   };
   const choose = k => { if (picked !== null) return; const b = questions[i]; picked = k; if (k === b.answer) score++; else missed.push(b); draw(); const text = b.options[b.answer]; if (isAr(text)) hear(text); };
   root.addEventListener('click', e => {
@@ -406,7 +412,7 @@ export function mountTeach(root, ctx) {
   frame(t, 'Talk', 'Chat with a partner in Arabic. Pick what you would say, like a real conversation.', '<div id="talk-host"></div>');
   const host = root.querySelector('#talk-host');
   let stop = () => {};
-  const start = () => { stop(); stop = mountTalk(host, { course: t, speak, stopAudio, escape, level: levelOf(getState()), onDone: r => { void rewardTrack('talk', { target: t.id, stars: r.stars }); if (document.body.dataset.style !== 'focus') celebrate({ kind: 'lesson', mark: '★'.repeat(r.stars), kicker: 'Conversation complete', title: r.mistakes === 0 ? 'A perfect conversation' : 'Nice talking with you', sub: t.title, xp: 15 }); } }); };
+  const start = () => { stop(); stop = mountTalk(host, { course: t, speak, stopAudio, escape, level: levelOf(getState()), onDone: r => { void rewardTrack('talk', { target: t.id, stars: r.stars }).then(paid => { if (document.body.dataset.style !== 'focus') celebrate({ kind: 'lesson', mark: '★'.repeat(r.stars), kicker: 'Conversation complete', title: r.mistakes === 0 ? 'A perfect conversation' : 'Nice talking with you', sub: t.title, xp: paid }); }); } }); };
   host.addEventListener('talk-again', start);
   host.addEventListener('click', e => { if (e.target.closest('.tk-done')) location.hash = '#teach/' + t.id; }, { signal });
   cleanup = () => stop();
@@ -414,15 +420,14 @@ export function mountTeach(root, ctx) {
  }
  function gamesPage(t) {
   const lines = (t.reading?.lines || []).filter(l => l.ar && l.ar.trim().split(/\s+/).length >= 2 && l.ar.length < 70);
-  const cards = GAMES.map(g => '<button type="button" class="tb-gcard" data-game="' + g.kind + '"><b>' + escape(g.title) + '</b><small>' + escape(g.blurb) + '</small></button>').join('');
+  const cards = GAMES.filter(g => g.kind !== 'build' || lines.length).map(g => '<button type="button" class="tb-gcard" data-game="' + g.kind + '"><b>' + escape(g.title) + '</b><small>' + escape(g.blurb) + '</small></button>').join('');
   frame(t, 'Games', 'Quick games with the words from this course. Each one earns a little XP once a day.', '<div class="tb-games" id="g-list">' + cards + '</div><div class="tb-gstage" id="g-stage"></div>');
   const stage = root.querySelector('#g-stage'), list = root.querySelector('#g-list');
   let stop = () => {};
   const play = kind => {
    stop(); list.hidden = true;
    stop = mountGame(stage, { kind, words: t.words.map(w => ({ ar: w.ar, en: w.en })), lines: lines.map(l => ({ ar: l.ar, en: l.en })), speak, stopAudio, onDone: r => {
-    void rewardTrack('game', { target: t.id + '-' + kind, stars: r.stars });
-    if (r.stars >= 2 && document.body.dataset.style !== 'focus') celebrate({ kind: 'lesson', mark: '★'.repeat(r.stars), kicker: 'Game complete', title: GAMES.find(g => g.kind === kind)?.title || 'Nice game', sub: t.title, xp: 4 + 4 * r.stars });
+    void rewardTrack('game', { target: t.id + '-' + kind, stars: r.stars }).then(paid => { if (r.stars >= 2 && document.body.dataset.style !== 'focus') celebrate({ kind: 'lesson', mark: '★'.repeat(r.stars), kicker: 'Game complete', title: GAMES.find(g => g.kind === kind)?.title || 'Nice game', sub: t.title, xp: paid }); });
     stop(); stage.innerHTML = ''; list.hidden = false; } });
   };
   root.querySelector('#g-list').addEventListener('click', e => { const b = e.target.closest('[data-game]'); if (b) play(b.dataset.game); }, { signal });

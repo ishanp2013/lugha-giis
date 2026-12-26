@@ -1,28 +1,28 @@
 // Rewards: XP, levels, badges, avatars and the celebrations that go with them.
-// XP is saved on the server for signed-in students (/api/reward). Guests and the offline demo keep a local bonus so they still see progress.
+// XP is always counted by the server (guests included). A reward that cannot be sent waits in a queue; it is never added up on the device.
 import { getPrefs } from './modes.mjs';
+import { LEVEL_TITLES, xpForLevel, levelNumber, levelTitle } from './levels.mjs';
+export { LEVEL_TITLES, xpForLevel };
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback; } catch { return fallback; } };
 const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode */ } };
 
 /* ---------- levels ---------- */
-export const LEVEL_TITLES = ['Seedling', 'Wanderer', 'Traveller', 'Navigator', 'Explorer', 'Scholar', 'Storyteller', 'Guide', 'Sage', 'Master'];
-export const xpForLevel = n => 50 * (n - 1) * n / 2; // 1:0 2:50 3:150 4:300 5:500 ...
 export function levelInfo(total) {
- let n = 1; while (total >= xpForLevel(n + 1)) n++;
+ const n = levelNumber(total);
  const from = xpForLevel(n), to = xpForLevel(n + 1);
- return { level: n, title: LEVEL_TITLES[Math.min(n - 1, LEVEL_TITLES.length - 1)], xp: total, from, to, into: total - from, span: to - from, pct: Math.round(100 * (total - from) / (to - from)) };
+ return { level: n, title: levelTitle(n), xp: total, from, to, into: total - from, span: to - from, pct: Math.round(100 * (total - from) / (to - from)) };
 }
 
 /* ---------- local ledger (stats + bonus XP + earned badges) ---------- */
 const stats = () => ({ games: 0, talks: 0, topics: 0, courses: 0, perfect: 0, words: 0, placed: 0, tracks: {}, ...load('lugha-stats', {}) });
-const bonusXp = () => Number(load('lugha-bonus', 0)) || 0;
 const earned = () => load('lugha-badges', {});
-const dayKey = () => new Date().toISOString().slice(0, 10);
+// the school day starts at midnight in the UAE, not at midnight UTC
+export const dayKey = (when = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(when);
 export const dailyProgress = () => { const d = load('lugha-daily', {}); return d.date === dayKey() ? { topics: d.topics || 0, games: d.games || 0, talks: d.talks || 0 } : { topics: 0, games: 0, talks: 0 }; };
 const bumpDaily = key => { const d = { ...dailyProgress(), date: dayKey() }; d[key] = (d[key] || 0) + 1; save('lugha-daily', d); };
-export const totalXp = state => (state?.xp || 0) + bonusXp();
+export const totalXp = state => state?.xp || 0;
 export const currentLevel = state => levelInfo(totalXp(state));
 
 /* ---------- badges ---------- */
@@ -107,20 +107,52 @@ function next() {
 }
 
 /* ---------- awarding ---------- */
-let ctx = { api: null, getState: () => ({}), onState: () => {} };
-export function initRewards(options) { ctx = { ...ctx, ...options }; }
+let ctx = { api: null, getState: () => ({}), onState: () => {}, notify: () => {} };
+export function initRewards(options) {
+ ctx = { ...ctx, ...options };
+ globalThis.addEventListener?.('online', () => void flushRewards());
+ void flushRewards();
+}
+
+/* ---------- sending rewards ---------- */
+const PENDING = 'lugha-pending';
+const refused = e => e?.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 429; // retrying would not help
+async function send(path, body) {
+ const reply = await ctx.api(path, body);
+ if (reply?.state) ctx.onState(reply.state);
+ return reply;
+}
+export async function flushRewards() {
+ if ((ctx.getState()?.role || 'student') !== 'student') return;
+ for (const item of load(PENDING, [])) {
+  try { await send(item.path, item.body); } catch (e) { if (!refused(e)) return; }
+  save(PENDING, load(PENDING, []).filter(x => x.id !== item.id));
+ }
+}
+/* The server's reply, or null. When the server cannot be reached the reward is queued and the student is told. */
+export async function submitReward(path, body) {
+ if ((ctx.getState()?.role || 'student') !== 'student') return null;
+ try { return await send(path, body); } catch (e) {
+  if (!refused(e)) {
+   save(PENDING, [...load(PENDING, []), { id: Date.now() + ':' + Math.random().toString(36).slice(2), path, body }].slice(-40));
+   ctx.notify('Your XP could not be saved just now. It will be added when the connection is back.');
+  }
+  return null;
+ }
+}
 
 function checkBadges() {
  const st = ctx.getState() || {}, s = stats(), have = earned(), fresh = [];
  for (const b of BADGES) if (!have[b.id] && b.test(s, st)) { have[b.id] = Date.now(); fresh.push(b); }
  if (fresh.length) {
   save('lugha-badges', have);
-  fresh.forEach(b => { celebrate({ kind: 'badge', kicker: 'New badge', title: b.title, sub: b.desc, mark: '✦' }); if (ctx.api) ctx.api('reward', { kind: 'badge', target: b.id }).then(r => r?.state && ctx.onState(r.state)).catch(() => { /* guests keep it locally */ }); });
+  fresh.forEach(b => { celebrate({ kind: 'badge', kicker: 'New badge', title: b.title, sub: b.desc, mark: '✦' }); if (ctx.api) void submitReward('reward', { kind: 'badge', target: b.id }); });
  }
 }
 
-// Record something that happened and (optionally) pay XP. Returns the XP given.
+// Record something that happened and (optionally) pay XP. Returns the XP the server really credited.
 export async function track(event, data = {}) {
+ await flushRewards();
  const s = stats(), before = currentLevel(ctx.getState()).level;
  let xp = 0;
  if (event === 'topic') bumpDaily('topics'); if (event === 'game') bumpDaily('games'); if (event === 'talk') bumpDaily('talks');
@@ -132,10 +164,7 @@ export async function track(event, data = {}) {
  if (event === 'placed') s.placed++;
  save('lugha-stats', s);
  const paid = { game: ['game', data.target || 'x', 4 + 4 * (data.stars || 0)], talk: ['talk', data.target || 'x', 15], placed: ['placement', 'placement', 30], topic: data.target ? ['topic', data.target, 8] : null, quiz: data.target ? ['quiz', data.target, 3 + Math.round((data.pct || 0) / 10)] : null }[event];
- if (paid) {
-  try { const r = await ctx.api('reward', { kind: paid[0], target: paid[1], stars: data.stars || 0, pct: data.pct || 0 }); xp = r.xp; if (r.state) ctx.onState(r.state); }
-  catch { const key = 'lugha-paid', done = load(key, {}), id = paid[0] + ':' + paid[1] + ':' + (paid[0] === 'placement' || paid[0] === 'topic' ? '' : new Date().toISOString().slice(0, 10)); if (!done[id]) { done[id] = 1; save(key, done); xp = paid[2]; save('lugha-bonus', bonusXp() + xp); } }
- }
+ if (paid) xp = (await submitReward('reward', { kind: paid[0], target: paid[1], stars: data.stars || 0, pct: data.pct || 0 }))?.xp || 0;
  checkBadges();
  const after = currentLevel(ctx.getState()).level;
  if (after > before) {

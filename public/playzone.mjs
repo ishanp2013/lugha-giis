@@ -109,7 +109,7 @@ export function createPlayZone({ escape }) {
   const dots = lesson.items.map((_, i) => `<button type="button" class="pz-dot ${i === index ? 'on' : video.visited.has(i) ? 'seen' : ''}" data-action="storyjump:${i}" aria-label="Go to card ${i + 1}" ${i === index ? 'aria-current="true"' : ''}></button>`).join('');
   const rate = speed;
   return `<section class="story" style="--c:${col}" aria-label="Story: ${escape(lesson.title)}">
-   <header class="story-top"><a class="btn outline small" href="#videos">← Play Zone</a>
+   <header class="story-top"><a class="btn outline small" href="#classroom">← My Classroom</a>
     <div class="story-title"><small>Story Time · ${escape(world[0])}</small><h2>${escape(lesson.title)}</h2></div>
     <div class="story-speed" role="group" aria-label="Story pace">${[.5, .75, 1, 1.25, 1.5].map(r => `<button type="button" class="${r === rate ? 'on' : ''}" data-action="video-speed:${r}" aria-pressed="${r === rate}">${r}×</button>`).join('')}</div></header>
    <div class="story-stage"><i class="s-orb o1"></i><i class="s-orb o2"></i><i class="s-orb o3"></i>

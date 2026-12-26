@@ -3,6 +3,7 @@
    Word stations block the way with an energy wall until you collect the right Arabic word. Mistakes are never punished:
    Layla explains, and you can try again as often as you like. */
 import { noor, layla } from './lesson-player.mjs';
+import { submitReward } from './rewards.mjs';
 import { T, VIEW_W, VIEW_H, BIOMES, REGIONS, WORLD_COUNT, WORLDS_PER_REGION, buildLevel } from './quest-levels.mjs';
 
 const STAR_KEY = 'lugha-quest-stars', GENTLE_KEY = 'lugha-quest-gentle', SOUND_KEY = 'lugha-quest-sound', VOICE_KEY = 'lugha-character-voice';
@@ -278,19 +279,17 @@ function gradePicker() {
   sfx.win(); burst(G.p.x + 15, G.p.y, 40, ['#fde047', '#67e8f9', '#f472b6', '#a3e635', '#fb923c'], 360);
   say([['Quest complete! Amazing work!', 'en']]);
   stars[L.index] = Math.max(stars[L.index] || 0, starCount); store.set(STAR_KEY, stars);
-  let xp = 0, earned = false;
-  try {
-   const before = ctx.getXp();
-   const reply = await api('adventure/complete', { level: L.index, stars: starCount, gems: G.gems });
-   earned = reply.earned; if (reply.state) { xp = Math.max(0, reply.state.xp - before); onState(reply.state); }
-  } catch { /* progress is saved locally even if the server is unreachable */ }
+  let xp = 0, earned = false, saved = false;
+  const before = ctx.getXp();
+  const reply = await submitReward('adventure/complete', { level: L.index, stars: starCount, gems: G.gems });
+  if (reply) { saved = true; earned = reply.earned; if (reply.state) xp = Math.max(0, reply.state.xp - before); }
   if (!alive) return;
   overlay.hidden = false; overlay.className = 'qg-overlay done';
   const nextIndex = L.index + 1 < BIOMES.length ? L.index + 1 : null;
   overlay.innerHTML = `<div class="qg-card"><div class="qg-card-char">${noor('happy', 110)}</div><h2>${escape(L.biome.name)} complete!</h2><span class="qg-tier t-${getTier().id}">${getTier().emoji} ${escape(getTier().name)} level</span>
    <div class="qg-stars big" aria-label="${starCount} of 3 stars">${[1, 2, 3].map(n => `<span class="${n <= starCount ? 'on' : ''}" style="animation-delay:${n * 150}ms">★</span>`).join('')}</div>
    <div class="qg-stats"><div><b>💎 ${G.gems}</b><span>Gems</span></div><div><b>${3 - 0}/3</b><span>Words</span></div><div><b>${G.wrongs}</b><span>Retries</span></div>${earned ? `<div class="xp"><b>+${xp}</b><span>XP</span></div>` : ''}</div>
-   <p class="qg-note">${earned ? 'Your XP and streak are saved.' : 'You already earned today’s reward for this world. Come back tomorrow for more!'}</p>
+   <p class="qg-note">${earned ? 'Your XP and streak are saved.' : saved ? 'You already earned today’s reward for this world. Come back tomorrow for more!' : 'Your XP has not been saved yet.'}</p>
    <div class="qg-row">${nextIndex !== null ? `<button type="button" class="btn" data-q="play" data-i="${nextIndex}">Next world →</button>` : ''}<button type="button" class="btn outline" data-q="play" data-i="${L.index}">Replay</button><button type="button" class="btn outline" data-q="levels">All worlds</button></div></div>`;
   if (!calm) confettiHtml();
  }
@@ -508,7 +507,7 @@ function gradePicker() {
   alive = false; cancelAnimationFrame(raf); stopAudio(); talkToken++;
   window.removeEventListener('keydown', onKeyDown); window.removeEventListener('keyup', onKeyUp);
   document.removeEventListener('visibilitychange', onHidden); root.removeEventListener('click', onClick); root.removeEventListener('change', onChange);
-  ro?.disconnect(); try { actx?.close(); } catch { /* ignore */ }
+  ro?.disconnect(); try { actx?.close()?.catch(() => { /* already closed */ }); } catch { /* ignore */ }
   document.querySelector('.confetti')?.remove();
  };
 }
